@@ -236,33 +236,8 @@
 		function save_serial_ports(values) {
 			// the server refreshes the page if nodes are added or removed; mark the URL so the section is shown again
 			history.replaceState(null, '', window.location.pathname + window.location.search + '#serial-port-setup');
-			var data = {
-				section: 'GENERAL',
-				key: 'SERIAL_PORTS',
-				value: values
-			};
 			var added = values.filter(function (port) { return serial_ports_current.indexOf(port) == -1; });
-			if (added.length) {
-				serial_port_connecting_msg = show_serial_port_popup(
-					__('Connecting to serial port {0}...').replace('{0}', added.join(', ')));
-			}
-			socket.emit('set_config', data, function (result) {
-				if (result && result.rejected == 'race') {
-					close_serial_port_popup();
-					show_serial_port_popup(__('Serial ports cannot be added or removed while a race is running or not yet saved. Save or discard the race first, then try again.'));
-				} else if (added.length) {
-					close_serial_port_popup();
-					var messages = [];
-					if (result && result.failed && result.failed.length) {
-						messages.push(__('Unable to connect to a node on serial port {0}; the port was not added.').replace('{0}', result.failed.join(', ')));
-					}
-					if (result && result.restart_ports && result.restart_ports.length) {
-						messages.push(__('Serial port {0} was added, but the server must be restarted to finish setting it up.').replace('{0}', result.restart_ports.join(', ')));
-					}
-					if (messages.length) {
-						show_serial_port_popup(messages.join(' '));
-					}
-				}
+			save_serial_ports_config(values, added, function (result) {
 				if ($('#serial-port-list-result table').length) {
 					serial_port_relist_pending = true;  // list again now that the outcome is saved
 				}
@@ -319,34 +294,6 @@
 					}
 				}]
 			});
-		}
-
-		// popups shown while connecting to an added serial port and for the result, via the shared alert queue
-		var serial_port_connecting_msg = null;
-
-		function show_serial_port_popup(text) {
-			var msg = $('<div>').text(text).html();
-			push_message(msg, true);
-			return msg;
-		}
-
-		function close_serial_port_popup() {
-			// removes the connecting popup: closes it if shown, drops it if still queued, nothing if already closed
-			var msg = serial_port_connecting_msg;
-			serial_port_connecting_msg = null;
-			var idx = (msg === null) ? -1 : interrupt_message_queue.indexOf(msg);
-			if (idx == 0) {
-				if ($.magnificPopup.instance.isOpen) {
-					$.magnificPopup.close();
-				} else {
-					interrupt_message_queue.shift();
-					if (interrupt_message_queue.length) {
-						get_interrupt_message();
-					}
-				}
-			} else if (idx > 0) {
-				interrupt_message_queue.splice(idx, 1);
-			}
 		}
 
 		var serial_port_relist_pending = false;

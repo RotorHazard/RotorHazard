@@ -96,6 +96,7 @@ class ServerState:
     node_api_levels = [None]
     node_version_match = None
     node_fw_versions = [None]
+    node_fw_labels = [None]  # firmware versions as shown on the 'About' info (with processor type for ESP32 nodes)
     rhapi_version = None
 
     # STATE
@@ -181,25 +182,43 @@ class ServerState:
         node_fw_version = None
         node_version_match = True
         node_fw_versions = [None]
+        node_fw_labels = [None]
         if info_node:
             if info_node.firmware_version_str:
                 node_fw_version = info_node.firmware_version_str
                 if len(self._racecontext.interface.nodes):
                     node_fw_versions = []
+                    node_fw_labels = []
                     for node in self._racecontext.interface.nodes:
                         node_fw_versions.append(\
                                 node.firmware_version_str if node.firmware_version_str else "0")
+                        node_fw_labels.append(self._node_fw_label(node, node_fw_versions[-1]))
                         if node.firmware_version_str != node_fw_version:
                             node_version_match = False
                     # if multi-node and all versions same then only include one entry
                     if node_version_match and self._racecontext.interface.nodes[0].multi_node_index >= 0:
                         node_fw_versions = node_fw_versions[0:1]
+                        node_fw_labels = node_fw_labels[0:1]
                 else:
                     node_fw_versions = [node_fw_version]
+                    node_fw_labels = [self._node_fw_label(info_node, node_fw_version)]
 
         self.node_version_match = node_version_match
         self.node_fw_versions = node_fw_versions
+        self.node_fw_labels = node_fw_labels
         self.build_html()
+
+    # returns the given firmware version string, with the processor type of the given node if it is an ESP32 node
+    @staticmethod
+    def _node_fw_label(node, version_str):
+        proctype_str = getattr(node, 'firmware_proctype_str', None)
+        try:
+            from util.esp32flasher import is_esp32_proctype
+            if is_esp32_proctype(proctype_str):
+                return "{} ({})".format(version_str, proctype_str)
+        except ImportError:
+            pass
+        return version_str
 
     def build_html(self):
         html_output = "<ul>"
@@ -225,10 +244,10 @@ class ServerState:
         if self.node_fw_versions[0]:
             html_output += "<li>" + self._racecontext.language.__("Node Version") + ": "
             if self.node_version_match:
-                html_output += str(self.node_fw_versions[0])
+                html_output += str(self.node_fw_labels[0])
             else:
                 html_output += "[ "
-                for idx, ver in enumerate(self.node_fw_versions):
+                for idx, ver in enumerate(self.node_fw_labels):
                     html_output += str(idx+1) + ":" + str(ver) + " "
                 html_output += "]"
             html_output += "</li>"
