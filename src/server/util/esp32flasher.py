@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,8 +33,31 @@ ESPTOOL_PROGRESS_STEP_PCT = 25.0  # write progress shown about every this many p
 PORT_WAIT_SECS = 5.0  # time to wait for a missing serial port to appear
 DOWNLOAD_HEADERS ={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:87.0) Gecko/20100101 Firefox/87.0"}
 
+# processor-type prefixes reported by ESP32 nodes that are flash-updated via esptool
+ESP32_PROCTYPE_PREFIXES = ("Widscan58")
+# board names reported as processor type by FPVGate C5MK nodes
+FPVGATE_BOARD_NAMES = ("c5zero", "xiaoc5", "c5mkaio")
+# FPVGate C5MK release package: .zip file with these parts (no manifest), at the offsets given in its INSTALL.md
+FPVGATE_PARTS = (("bootloader.bin", 0x2000), ("partitions.bin", 0x8000), \
+                 ("ota_data_initial.bin", 0xf000), ("firmware.bin", 0x20000))
+FPVGATE_APP_PART_NAME = "firmware.bin"
+FPVGATE_SUMS_NAME = "SHA256SUMS"
+ESP_IMAGE_MAGIC = 0xE9
+ESP_APP_DESC_OFFSET = 32  # (after image header and first segment header)
+ESP_APP_DESC_MAGIC = 0xABCD5432
+ESP_CHIP_IDS = {23: "ESP32-C5"}  # chip families by image-header chip id
+
+# returns True if given processor type is that of an ESP32 node that is flash-updated via esptool
+def is_esp32_proctype(proctype_str):
+    return bool(proctype_str) and (proctype_str.startswith(ESP32_PROCTYPE_PREFIXES) or \
+                                   proctype_str in FPVGATE_BOARD_NAMES)
+
+# returns the FPVGate C5MK board name for given processor type, or None if not an FPVGate node
+def fpvgate_board_name(proctype_str):
+    return proctype_str if proctype_str in FPVGATE_BOARD_NAMES else None
+
 # firmware package: .zip file with 'manifest.json' (ESP Web Tools format) and the parts it lists,
-#  or manifest .json file with the parts at paths relative to it
+#  or manifest .json file with the parts at paths relative to it, or FPVGate C5MK release package
 class FwPackage:
     def __init__(self, name, version, date, chip_family, parts):
         self.name = name
@@ -42,6 +66,7 @@ class FwPackage:
         self.chip_family = chip_family
         self.parts = parts  # list of (offset, path, data)
         self.fallback_src = None  # .zip file used when manifest files were not found
+        self.board_name = None  # FPVGate C5MK board name, if an FPVGate package
 
     def chip_arg(self):
         return self.chip_family.lower().replace("-", "")
@@ -141,6 +166,8 @@ def parse_package(data, chip_family=None):
         try:
             manifest = _load_manifest_json(zip_obj.read(MANIFEST_NAME))
         except KeyError:
+            if FPVGATE_APP_PART_NAME in zip_obj.namelist():
+                return _parse_fpvgate_zip(zip_obj, chip_family)
             raise RuntimeError("No '{}' found in .zip file".format(MANIFEST_NAME))
         def read_part(path):
             try:
@@ -148,6 +175,50 @@ def parse_package(data, chip_family=None):
             except KeyError:
                 raise RuntimeError("Part file '{}' not found in .zip file".format(path))
         return _parse_manifest(manifest, read_part, chip_family)
+
+def _desc_str(data):
+    return data.split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+
+# returns (chip_family, project_name, version, date_time) from given ESP-IDF application image
+def parse_app_image(data):
+    if len(data) < ESP_APP_DESC_OFFSET + 256 or data[0] != ESP_IMAGE_MAGIC:
+        raise RuntimeError("Firmware file is not an ESP32 application image")
+    chip_id = struct.unpack_from("<H", data, 12)[0]
+    chip_family = ESP_CHIP_IDS.get(chip_id)
+    if not chip_family:
+        raise RuntimeError("Unsupported chip id in firmware file: {}".format(chip_id))
+    desc = data[ESP_APP_DESC_OFFSET:ESP_APP_DESC_OFFSET + 256]
+    if struct.unpack_from("<I", desc, 0)[0] != ESP_APP_DESC_MAGIC:
+        raise RuntimeError("No application description found in firmware file")
+    version = _desc_str(desc[16:48])
+    project_name = _desc_str(desc[48:80])
+    date_time = (_desc_str(desc[96:112]) + " " + _desc_str(desc[80:96])).strip()
+    return chip_family, project_name, version, date_time
+
+# parses FPVGate C5MK release package (.zip without manifest), checks parts against its SHA256SUMS file
+def _parse_fpvgate_zip(zip_obj, chip_family=None):
+    names = zip_obj.namelist()
+    sums = {}
+    if FPVGATE_SUMS_NAME in names:
+        for line in zip_obj.read(FPVGATE_SUMS_NAME).decode("utf-8-sig", "replace").splitlines():
+            fields = line.split()
+            if len(fields) == 2:
+                sums[fields[1].lstrip("*")] = fields[0].lower()
+    parts = []
+    for path, offset in FPVGATE_PARTS:
+        if path not in names:
+            raise RuntimeError("Part file '{}' not found in .zip file".format(path))
+        part_data = zip_obj.read(path)
+        if sums and hashlib.sha256(part_data).hexdigest().lower() != sums.get(path):
+            raise RuntimeError("SHA-256 mismatch for part file '{}'".format(path))
+        parts.append((offset, path, part_data))
+    build_chip, project_name, version, date_time = parse_app_image(parts[-1][2])
+    if chip_family and build_chip.lower() != chip_family.lower():
+        raise RuntimeError("No matching build found in .zip file")
+    package = FwPackage(project_name, version, date_time, build_chip, parts)
+    board_str = version.rpartition("+")[2] if "+" in version else None
+    package.board_name = board_str if board_str in FPVGATE_BOARD_NAMES else None
+    return package
 
 # returns the source (URL or local file) for a part path given in the manifest at the given source
 def manifest_part_src(manifest_src, path):

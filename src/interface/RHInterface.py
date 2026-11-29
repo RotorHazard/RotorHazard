@@ -62,12 +62,15 @@ RHFEAT_STM32_MODE = 0x0004      # STM 32-bit processor running multiple nodes
 RHFEAT_JUMPTO_BOOTLDR = 0x0008  # JUMP_TO_BOOTLOADER command supported
 RHFEAT_IAP_FIRMWARE = 0x0010    # in-application programming of firmware supported
 
-# processor-type prefixes for ESP32 nodes that are flash-updated via esptool
-ESP32_FW_PROCTYPE_PREFIXES = ('Widscan58',)
+try:
+    from util.esp32flasher import is_esp32_proctype
+except ImportError:
+    def is_esp32_proctype(proctype_str):
+        return False
 
+# returns True if given node is an ESP32 node that is flash-updated via esptool
 def is_esp32_fw_node(node):
-    proctype_str = getattr(node, 'firmware_proctype_str', None)
-    return bool(proctype_str) and proctype_str.startswith(ESP32_FW_PROCTYPE_PREFIXES)
+    return is_esp32_proctype(getattr(node, 'firmware_proctype_str', None))
 
 UPDATE_SLEEP = float(os.environ.get('RH_UPDATE_INTERVAL', '0.1')) # Main update loop delay
 MAX_RETRY_COUNT = 4 # Limit of I/O retries
@@ -720,6 +723,11 @@ class RHInterface(BaseHardwareInterface):
                 # assume success on lower API levels where test does not exist
                 # assume success on disable (frequency=0)
                 success = True
+
+        # warns if the node kept a different frequency (such as one outside the range its firmware supports)
+        if frequency and node.frequency != frequency:
+            logger.warning("Node {0} did not accept frequency {1} MHz (node firmware may not support it); node remains at {2} MHz".\
+                           format(node_index + 1, frequency, node.frequency))
 
         return success
 

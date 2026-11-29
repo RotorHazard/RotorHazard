@@ -413,6 +413,8 @@ def getDefNodeFwUpdateUrl():
                         if curTypStr.startswith(typPrefix):
                             esp32PathStr = pathStr
                             break
+                    if not esp32PathStr and esp32flasher.is_esp32_proctype(curTypStr):  # (such as FPVGate node)
+                        esp32PathStr = next(iter(NODE_ESP32_FW_PATHNAMES.values()))
             if esp32PathStr:
                 if RELEASE_VERSION.lower().find("dev") > 0:  # if "dev" server version then
                     # use current "dev" firmware at URL (same location as S32_BPill firmware)
@@ -3323,7 +3325,7 @@ def getPortAccessDeniedMsg(port):
 # returns the type of node board for firmware update (ESP32 or S32_BPill) indicated by the given processor type
 def getFwupdTypeForProctype(proctypeStr):
     if proctypeStr:
-        if proctypeStr.startswith(tuple(NODE_ESP32_FW_PATHNAMES)):
+        if esp32flasher.is_esp32_proctype(proctypeStr):
             return FWUPD_TYPE_ESP32
         if proctypeStr.upper().startswith('STM32'):
             return FWUPD_TYPE_S32BPILL
@@ -3821,10 +3823,14 @@ def check_esp32fw_package(fileStr):
         infoStr += __("Current firmware version: ") + curVerStr + ((" (" + curTypStr + ")") if curTypStr else "")
     else:
         infoStr += __("Current firmware version: ") + __("(unknown)")
-    if curTypStr and not curTypStr.startswith(tuple(NODE_ESP32_FW_PATHNAMES)):
+    if curTypStr and not esp32flasher.is_esp32_proctype(curTypStr):
         infoStr += "<br><br><b>{}</b>: ".format(__("Warning")) + \
                    __("Firmware package chip type ({}) does not match current processor type ({})").\
                    format(package.chip_family, curTypStr)
+    elif package.board_name and esp32flasher.fpvgate_board_name(curTypStr) and package.board_name != curTypStr:
+        infoStr += "<br><br><b>{}</b>: ".format(__("Warning")) + \
+                   __("Firmware package board type ({}) does not match current board type ({})").\
+                   format(package.board_name, curTypStr)
     esptoolNeededFlag = esp32flasher.esptool_needs_install()
     if esptoolNeededFlag:
         infoStr += "<br><br>" + __("The 'esptool' package is needed and will be installed when 'Update' is clicked (requires internet access)")

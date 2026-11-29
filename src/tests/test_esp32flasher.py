@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -45,7 +46,65 @@ def make_zip(manifest=None, files=None):
     return buf.getvalue()
 
 
+def make_app_image(version='1.3.0+c5zero', chip_id=23):
+    header = bytes([0xE9, 4, 2, 0x2F]) + b'\x00' * 8 + struct.pack('<H', chip_id) + b'\x00' * 10
+    desc = struct.pack('<III', 0xABCD5432, 0, 0) + b'\x00' * 4
+    desc += version.encode().ljust(32, b'\x00') + b'fpvgate_c5mk'.ljust(32, b'\x00')
+    desc += b'13:57:55'.ljust(16, b'\x00') + b'Nov 17 2026'.ljust(16, b'\x00')
+    return header + b'\x00' * 8 + desc.ljust(256, b'\x00') + b'\x05' * 100
+
+
+def make_fpvgate_zip(app_image=None, sums=True, bad_sum=False, omit=None):
+    files = {'bootloader.bin': b'\x01' * 100, 'partitions.bin': b'\x02' * 50,
+             'ota_data_initial.bin': b'\xff' * 80,
+             'firmware.bin': make_app_image() if app_image is None else app_image}
+    lines = ['{}  {}'.format('0' * 64 if bad_sum and name == 'firmware.bin' else hashlib.sha256(data).hexdigest(), name)
+             for name, data in files.items()]
+    if omit:
+        files.pop(omit)
+    if sums:
+        files['SHA256SUMS'] = ('﻿' + '\n'.join(lines) + '\n').encode('utf-8')
+    files['INSTALL.md'] = b'# Installing'
+    return make_zip(None, files)
+
+
 class Esp32FlasherTest(unittest.TestCase):
+    def test_parse_fpvgate_package(self):
+        package = esp32flasher.parse_package(make_fpvgate_zip())
+        self.assertEqual(package.name, 'fpvgate_c5mk')
+        self.assertEqual(package.version, '1.3.0+c5zero')
+        self.assertEqual(package.date, 'Nov 17 2026 13:57:55')
+        self.assertEqual(package.chip_family, 'ESP32-C5')
+        self.assertEqual(package.board_name, 'c5zero')
+        self.assertEqual([(p[0], p[1]) for p in package.parts],
+                         [(0x2000, 'bootloader.bin'), (0x8000, 'partitions.bin'),
+                          (0xf000, 'ota_data_initial.bin'), (0x20000, 'firmware.bin')])
+        package = esp32flasher.parse_package(make_fpvgate_zip(sums=False))  # (no SHA256SUMS file)
+        self.assertEqual(package.total_size(), 230 + len(make_app_image()))
+        package = esp32flasher.parse_package(make_fpvgate_zip(make_app_image('1.3.0+other')))
+        self.assertIsNone(package.board_name)
+
+    def test_parse_fpvgate_package_errors(self):
+        with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
+            esp32flasher.parse_package(make_fpvgate_zip(bad_sum=True))
+        with self.assertRaisesRegex(RuntimeError, 'ota_data_initial.bin.*not found'):
+            esp32flasher.parse_package(make_fpvgate_zip(omit='ota_data_initial.bin'))
+        with self.assertRaisesRegex(RuntimeError, 'not an ESP32 application image'):
+            esp32flasher.parse_package(make_fpvgate_zip(b'\x00' * 400))
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported chip id'):
+            esp32flasher.parse_package(make_fpvgate_zip(make_app_image(chip_id=9)))
+        with self.assertRaisesRegex(RuntimeError, 'No matching build'):
+            esp32flasher.parse_package(make_fpvgate_zip(), chip_family='ESP32-S3')
+
+    def test_esp32_proctype(self):
+        for proctype in ('Widscan58 c5', 'c5zero', 'xiaoc5', 'c5mkaio'):
+            self.assertTrue(esp32flasher.is_esp32_proctype(proctype))
+        for proctype in ('STM32F1', 'c5', 'C5ZERO', '', None):
+            self.assertFalse(esp32flasher.is_esp32_proctype(proctype))
+        self.assertEqual(esp32flasher.fpvgate_board_name('xiaoc5'), 'xiaoc5')
+        self.assertIsNone(esp32flasher.fpvgate_board_name('Widscan58 c5'))
+        self.assertIsNone(esp32flasher.fpvgate_board_name(None))
+
     def test_is_fw_package_src(self):
         self.assertTrue(esp32flasher.is_fw_package_src('firmware/widscan58_esp32c5.zip'))
         self.assertTrue(esp32flasher.is_fw_package_src(' https://example.com/FW.ZIP '))

@@ -4,6 +4,8 @@
 	var upd_msgs_text = "";
 	var esptool_needed = false;
 	var fwupd_port_str = {{ fwupd_port_str|tojson }};
+	var SRC_FILE_STORE_KEY = 'rh_updatenodes_src_file_str';  // (keeps a user entry over the reload after 'Select Port')
+	var src_file_user_flag = false;  // true if the firmware-file entry was entered by the user
 
 	$(document).ready(function () {
 
@@ -103,6 +105,10 @@
 			check_fw_file(true);
 		});
 
+		$('#src_file_str').on("input", function(event) {
+			src_file_user_flag = true;
+		});
+
 		$("#src_file_str").keyup(function(event) {
 			if (event.keyCode === 13) {  // make 'Enter' key on input field trigger file check
 				$("#src_file_str").blur();
@@ -115,7 +121,12 @@
 			socket.emit('select_fwupd_port', {port: port}, function (result) {
 				close_serial_port_popup(connecting_msg);
 				if (result && result.ok) {
-					window.location.reload();  // show the selected port and its default firmware file
+					if (src_file_user_flag) {
+						try {
+							sessionStorage.setItem(SRC_FILE_STORE_KEY, $('#src_file_str').val());
+						} catch (ex) {}
+					}
+					window.location.reload();  // show the selected port and its default firmware file (or the user entry)
 				} else if (result && result.message) {
 					show_serial_port_popup(result.message);
 				} else {
@@ -132,6 +143,16 @@
 			}, select_fwupd_port);
 			return false;
 		});
+
+		// restores the user entry kept over the reload after 'Select Port'
+		try {
+			var stored_src_str = sessionStorage.getItem(SRC_FILE_STORE_KEY);
+			if (stored_src_str !== null) {
+				sessionStorage.removeItem(SRC_FILE_STORE_KEY);
+				$('#src_file_str').val(stored_src_str);
+				src_file_user_flag = true;
+			}
+		} catch (ex) {}
 
 		check_fw_file(false);
 
