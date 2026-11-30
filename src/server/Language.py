@@ -4,31 +4,58 @@
 import logging
 import json
 import io
+import os
 
 logger = logging.getLogger(__name__)
+
+TRANSLATIONS_DIR_NAME = 'translations'
 
 class Language():
     Languages = {}
 
     def __init__(self, racecontext):
         self._racecontext = racecontext
-        self._language_file = racecontext.serverstate.program_dir + '/language.json'
+        self._translations_dir = os.path.join(racecontext.serverstate.program_dir, TRANSLATIONS_DIR_NAME)
 
         self._InitResultStr = None
         self._InitResultLogLevel = logging.INFO
 
-        # Load language file
-        try:
-            with io.open(self._language_file, 'r', encoding="utf8") as f:
-                self._Languages = json.load(f)
-            self._InitResultStr = 'Language file imported'
-            self._InitResultLogLevel = logging.DEBUG
-        except IOError:
-            self._InitResultStr = 'No language file found, using defaults'
+        # Load language files (one file per language, named by language id, e.g. 'de.json')
+        self._Languages = {}
+        if os.path.isdir(self._translations_dir):
+            errors = []
+            for lang_id, file_path in self._list_translation_files(self._translations_dir):
+                try:
+                    with io.open(file_path, 'r', encoding="utf8") as f:
+                        lang = json.load(f)
+                    if not isinstance(lang, dict) or not isinstance(lang.get('values'), dict):
+                        raise ValueError("missing 'values' object")
+                    self._Languages[lang_id] = lang
+                except (IOError, ValueError) as ex:
+                    errors.append("{} ({})".format(os.path.basename(file_path), ex))
+
+            if errors:
+                self._InitResultStr = 'Unable to load language file(s): {}'.format(', '.join(errors))
+                self._InitResultLogLevel = logging.ERROR
+            elif self._Languages:
+                self._InitResultStr = 'Language files imported: {}'.format(', '.join(self._Languages))
+                self._InitResultLogLevel = logging.DEBUG
+            else:
+                self._InitResultStr = 'No language files found, using defaults'
+                self._InitResultLogLevel = logging.WARN
+        else:
+            self._InitResultStr = 'No translations directory found, using defaults'
             self._InitResultLogLevel = logging.WARN
-        except ValueError:
-            self._InitResultStr = 'Language file invalid, using defaults'
-            self._InitResultLogLevel = logging.ERROR
+
+    @staticmethod
+    def _list_translation_files(dir_path):
+        # (language id, path) for each '<id>.json' file in the directory, sorted by id
+        files = []
+        for entry in os.scandir(dir_path):
+            if entry.is_file() and entry.name.lower().endswith('.json'):
+                files.append((entry.name[:-len('.json')], entry.path))
+        files.sort()
+        return files
 
     # Writes a log message describing the result of the module initialization.
     def logInitResultMessage(self):
