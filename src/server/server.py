@@ -4688,6 +4688,7 @@ def rh_program_initialize(reg_endpoints_flag=True):
             if load_plugin(plugin):
                 logger.info("Loaded {} plugin '{}'".format("bundled" if plugin.is_bundled else "external", plugin.name))
                 plugin.loaded = True
+                RaceContext.language.add_plugin_translations(plugin.name, os.path.dirname(plugin.module.__file__))
             else:
                 if plugin.load_issue_detail:
                     logger.info("Plugin '{}' not loaded ({}; Ex: {})".format(plugin.name, plugin.load_issue, plugin.load_issue_detail))
