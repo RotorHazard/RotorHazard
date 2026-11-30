@@ -14,6 +14,10 @@ import re
 import sys
 import logging
 
+if __name__ == '__main__':
+    sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'interface'))
+from url_port import is_url_port, url_port_answers
+
 logger = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform.startswith('win')
@@ -22,52 +26,6 @@ IS_MACOS = sys.platform == 'darwin'
 LINUX_ALIAS_DIRS = ('/dev/serial/by-id', '/dev/serial/by-path')
 # tty device-name prefixes that may be serial ports (used to filter /dev symlinks)
 POSIX_TTY_PREFIXES = ('tty', 'cu.', 'rfcomm', 'serial')
-
-
-URL_PRESENT_TIMEOUT_SECS = 0.5  # limit for the TCP connect check of a network port
-URL_PRESENT_CACHE_SECS = 2.0  # how long the result of that check is reused
-
-
-def is_url_port(port):
-    '''Returns True if the given port is a pyserial URL (e.g. "socket://host:port" for a network node).'''
-    return isinstance(port, str) and '://' in port
-
-
-def _url_address(port):
-    '''Returns (host, port) for a "socket://" or "rfc2217://" URL, or None.'''
-    try:
-        from urllib.parse import urlsplit
-        parts = urlsplit(port.strip())
-        if parts.scheme.lower() in ('socket', 'rfc2217') and parts.hostname and parts.port:
-            return (parts.hostname, parts.port)
-    except Exception:
-        pass
-    return None
-
-
-_url_present_cache = {}  # {url key: (monotonic time, present)}
-
-def _url_port_present(port):
-    '''Returns True if a TCP connection to the network port can be made (cached for a short time).
-       Cooperative under gevent's monkey patching.'''
-    from time import monotonic
-    key = _norm_key(port)
-    now = monotonic()
-    cached = _url_present_cache.get(key)
-    if cached and now - cached[0] < URL_PRESENT_CACHE_SECS:
-        return cached[1]
-    present = False
-    addr = _url_address(port)
-    if addr:
-        try:
-            import socket
-            sock = socket.create_connection(addr, timeout=URL_PRESENT_TIMEOUT_SECS)
-            sock.close()
-            present = True
-        except (OSError, ValueError):
-            present = False
-    _url_present_cache[key] = (monotonic(), present)
-    return present
 
 
 def _norm_key(path):
@@ -177,9 +135,9 @@ def _comports():
 
 def port_present(port):
     '''Returns True if the given serial port currently exists (without opening it). A network port
-       ("socket://host:port") exists while a TCP connection to it can be made.'''
+       ("socket://host:port"; not to be called while it is open) exists while a node answers there.'''
     if is_url_port(port):
-        return _url_port_present(port)
+        return url_port_answers(port)
     if not IS_WINDOWS:
         return bool(port) and os.path.exists(str(port).strip())
     try:
@@ -189,8 +147,9 @@ def port_present(port):
     return bool(port_infos) and _norm_key(port) in (_norm_key(p.device) for p in port_infos)
 
 
-def list_serial_ports(configured_ports=None):
+def list_serial_ports(configured_ports=None, open_ports=None):
     '''
+    'open_ports' is {port: connected flag} for the ports in use; network ports among them are not probed.
     Returns a dict describing the serial ports available to this process:
       platform, user, groups (POSIX), pyserial (bool), ports (list), configured_missing (list)
     Each port entry: device, recommended, aliases, description, hwid, manufacturer,
@@ -198,6 +157,8 @@ def list_serial_ports(configured_ports=None):
     '''
     configured_ports = [p for p in (configured_ports or []) if p]
     configured_keys = {_norm_key(p): p for p in configured_ports}
+
+    open_keys = {_norm_key(p): connected for p, connected in (open_ports or {}).items()}
 
     result = _process_info()
     port_infos = _comports()
@@ -281,15 +242,15 @@ def list_serial_ports(configured_ports=None):
 
     ports.sort(key=lambda p: p['device'])
 
-    # configured network ports, listed after the local ones (missing while not reachable)
+    # configured network ports, listed after the local ones (missing while no node answers)
     for cfg_key, cfg in configured_keys.items():
         if is_url_port(cfg) and cfg_key not in seen:
             seen.add(cfg_key)
-            present = _url_port_present(cfg)
+            present = open_keys[cfg_key] if cfg_key in open_keys else url_port_answers(cfg)
             ports.append({
                 'device': cfg,
                 'aliases': [],
-                'description': 'Network node' if present else 'Network node (not reachable)',
+                'description': 'Network node' if present else 'Network node (not responding)',
                 'hwid': None,
                 'manufacturer': None,
                 'product': None,
