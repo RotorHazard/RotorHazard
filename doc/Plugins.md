@@ -522,6 +522,25 @@ Import UI Fields objects from RHUI.
 from RHUI import UIField, UIFieldType, UIFieldSelectOption
 ```
 
+### Translations
+A plugin can provide translations by adding a `translations` folder to its plugin folder, with one JSON file per language named by language id (for example `translations/de.json`):
+
+```
+{
+	"name": "Deutsch",
+	"values": {
+		"Save": "Speichern"
+	}
+}
+```
+
+Translations are merged in layers, each one overriding the previous:
+1. core translations shipped with the server (`src/server/translations`)
+2. translations provided by plugins, in plugin load order
+3. local overrides in the data directory (`<data_dir>/translations`, same file format)
+
+Plugin and local files may contain only some of the values (fixes or additions), and may omit `name` if the language already exists. A file for a language id that does not exist yet adds a new language. Plugin translations are loaded after the plugin has initialized successfully.
+
 ### Metadata
 Plugin authors are strongly encouraged to declare metadata. In your plugin folder, create the JSON-formatted file `manifest.json` using any of the following keys. Currently, keys may be omitted or `null` if not applicable, but some may become required in future versions.
 
