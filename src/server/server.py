@@ -942,12 +942,26 @@ def on_check_secondary_query(_data):
     }
     SOCKET_IO.emit('check_secondary_response', payload)
 
+# plugin registration events, which a secondary triggers itself at startup; not re-run when sent from the primary
+CLUSTER_UNFORWARDED_EVENTS = (
+    Evt.ACTIONS_INITIALIZE,
+    Evt.CLASS_RANK_INITIALIZE,
+    Evt.DATA_EXPORT_INITIALIZE,
+    Evt.DATA_IMPORT_INITIALIZE,
+    Evt.HEAT_GENERATOR_INITIALIZE,
+    Evt.LED_INITIALIZE,
+    Evt.POINTS_INITIALIZE,
+    Evt.VRX_INITIALIZE,
+)
+
 @SOCKET_IO.on('cluster_event_trigger')
 @catchLogExcWithDBWrapper
 def on_cluster_event_trigger(data):
     ''' Received event trigger from primary. '''
 
     evtName = data['evt_name']
+    if evtName in CLUSTER_UNFORWARDED_EVENTS:
+        return
     evtArgs = json.loads(data['evt_args']) if 'evt_args' in data else None
 
     # set mirror timer state
