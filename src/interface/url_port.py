@@ -82,6 +82,7 @@ def open_port_alive(ser):
        Sends nothing (dead peers are found by TCP keepalive) and takes no received data.'''
     sock = getattr(ser, '_socket', None)
     if sock is None:
+        logger.debug("No socket found on open network port '{}'".format(getattr(ser, 'port', None)))
         return False
     try:
         return len(sock.recv(1, socket.MSG_PEEK)) > 0

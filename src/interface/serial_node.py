@@ -35,11 +35,12 @@ except ImportError:
 NET_NO_DATA_LIMIT = 8  # consecutive reads with no reply after which a network port counts as lost,
 NET_NO_DATA_SECS = 2.0  #  once it has also sent nothing for this long
 NET_STABLE_SECS = 30.0  # a network port lost again sooner than this after a reopen is retried less often
+NET_READ_TIMEOUT_SECS = 0.1  # read timeout for a network port
 
 def new_port_obj(comm, baudrate):
     '''Returns an unopened serial object for the given device path or URL port'''
     if is_url_port(comm):
-        return serial.serial_for_url(comm, do_not_open=True, baudrate=baudrate, timeout=0.25, \
+        return serial.serial_for_url(comm, do_not_open=True, baudrate=baudrate, timeout=NET_READ_TIMEOUT_SECS, \
                                      write_timeout=SERIAL_WRITE_TIMEOUT_SECS)
     ser = serial.Serial(port=None, baudrate=baudrate, timeout=0.25, write_timeout=SERIAL_WRITE_TIMEOUT_SECS)
     ser.setDTR(0)  # clear in case line is tied to node-processor reset

@@ -30,19 +30,14 @@ The RotorHazard node code will need to be uploaded (flashed) to the Arduino usin
 
 #### Network Nodes
 
-A node may also be connected over the network, through a bridge that passes the node's serial data to and from a TCP port (for example ser2net, an ESP32-based Ethernet-to-serial bridge, or a script on another computer). Enter its address as a port, in the form `socket://host:port`; for instance `socket://192.168.1.51:2217` or `socket://gate1.local:2217`. The server then talks to the node exactly as it does to a USB node.
-
-* The server connects with Nagle's algorithm off (TCP_NODELAY). The bridge should also forward each byte as soon as it arrives, and set TCP_NODELAY on its side: the node protocol sends many small requests, and buffering them adds tens of milliseconds to each one.
-* Use a wired network. Each node is polled with many short request/reply exchanges, so Wi-Fi delays slow down every update.
-* A network node that stops answering for about 2 seconds (node or bridge powered off, cable pulled) is treated like an unplugged USB node: the server retries the connection, every 2 seconds at first and up to every 10 seconds, and restores the node's settings when it answers again. A configured network node that does not answer when the server starts is opened once it does (between races), even if its bridge was reachable all along.
-* Only `socket://` URLs are supported (not `rfc2217://`).
-* The `List Ports` button shows configured network nodes, and whether they respond.
+Nodes may also be connected over the network, through a TCP-to-serial bridge -- see [doc/Network Nodes.md](Network%20Nodes.md).
 
 <br/>
 
 -----------------------------
 
 See Also:  
+[doc/Network Nodes.md](Network%20Nodes.md)  
 [doc/Hardware Setup.md](Hardware%20Setup.md)  
 [doc/Software Setup.md](Software%20Setup.md)  
 [doc/User Guide.md](User%20Guide.md)

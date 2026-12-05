@@ -494,7 +494,7 @@ Note: If the above command fails with a message like "error: Microsoft Visual C+
 
 1. The server may be stopped by hitting Ctrl-C
 
-If hardware nodes are connected via USB, they will need to be configured in the _Serial Ports_ section on the _Advanced Settings_ page in the _Hardware_ panel (see [doc/USB Nodes.md](USB%20Nodes.md) for details).
+If hardware nodes are connected via USB or over the network, they will need to be configured in the _Serial Ports_ section on the _Advanced Settings_ page in the _Hardware_ panel (see [doc/USB Nodes.md](USB%20Nodes.md) and [doc/Network Nodes.md](Network%20Nodes.md) for details).
 
 If no hardware nodes are configured, the server will operate using simulated (mock) nodes. In this mode the web-GUI interface may be explored and tested.
 
@@ -583,5 +583,6 @@ When troubleshooting, another place to check for error messages is the system lo
 See Also:<br/>
 [doc/Hardware Setup.md](Hardware%20Setup.md)<br/>
 [doc/USB Nodes.md](USB%20Nodes.md)<br/>
+[doc/Network Nodes.md](Network%20Nodes.md)<br/>
 [doc/User Guide.md](User%20Guide.md)<br/>
 [Build Resources (PCB, etc) &#10132;&#xFE0E;](https://github.com/RotorHazard/RotorHazard/tree/main/resources/README.md)

@@ -234,9 +234,6 @@
 		});
 
 		function save_serial_ports(values) {
-			if ($('#serial-port-list-result table').length) {
-				serial_port_relist_pending = true;
-			}
 			// the server refreshes the page if nodes are added or removed; mark the URL so the section is shown again
 			history.replaceState(null, '', window.location.pathname + window.location.search + '#serial-port-setup');
 			var data = {
@@ -354,6 +351,7 @@
 
 		var serial_port_relist_pending = false;
 		var serial_port_focus = null;
+		var serial_port_list_seq = 0;  // number of the latest port-list request
 
 		// show whether the node(s) on each configured serial port are connected and responding
 		var serial_port_status_last = null;  // latest status reply, used to confirm removal of connected ports
@@ -396,6 +394,7 @@
 		}, 2000);
 
 		function list_serial_ports(quiet) {
+			var seq = ++serial_port_list_seq;
 			var btn = $('#serial-port-list-btn');
 			var result_el = $('#serial-port-list-result');
 			var focus_label = null;
@@ -410,6 +409,9 @@
 				$('#serial-port-list-status').text(__('Loading...'));
 			}
 			socket.emit('list_serial_ports', {}, function (msg) {
+				if (seq != serial_port_list_seq) {  // ignore a reply that arrives after a newer request
+					return;
+				}
 				btn.prop('disabled', false);
 				display_serial_port_list(msg);
 				if (focus_label) {  // restore focus to the same control in the new list
