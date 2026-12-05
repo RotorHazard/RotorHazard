@@ -198,6 +198,12 @@ class RHInterface(BaseHardwareInterface):
         nodes = list(self.nodes) + ([self.info_node_obj] if self.info_node_obj else [])
         return set(node.serial.port for node in nodes if getattr(node, 'serial', None))
 
+    def get_open_serial_ports(self):
+        '''Returns {port: connected} for the serial ports used by nodes (connected is False for a lost port).'''
+        nodes = list(self.nodes) + ([self.info_node_obj] if self.info_node_obj else [])
+        return {node.serial.port: not getattr(node.serial, 'rh_reopen_pending', False) \
+                for node in nodes if getattr(node, 'serial', None)}
+
     def _check_restore_node_settings(self, node):
         '''After a lost serial port was reopened (e.g. USB node re-plugged and thus reset),
            sends the node its frequency and enter/exit-at levels again once it responds'''
@@ -227,12 +233,20 @@ class RHInterface(BaseHardwareInterface):
            exists again (no I/O to such a port detects its loss)'''
         if port_present_fn:
             import serial_node  # (local import to avoid circular import)
+            from url_port import is_url_port, open_port_alive
             port_nodes = {}
             for node in list(self.nodes):
                 if getattr(node, 'serial', None) is not None and not getattr(node.serial, 'rh_removed', False):
                     port_nodes.setdefault(node.serial.port, []).append(node)
             for port, nodes in port_nodes.items():
                 if not any(node.frequency for node in nodes):
+                    if is_url_port(port):  # network port; no probing, as a bridge may allow only one connection
+                        with serial_node.node_io_rlock_obj:
+                            if getattr(nodes[0].serial, 'rh_reopen_pending', False):
+                                nodes[0].port_available(self)  # reopens the port
+                            elif not open_port_alive(nodes[0].serial):
+                                nodes[0].handle_port_error(self, 'connection closed')
+                        continue
                     present = port_present_fn(port)
                     with serial_node.node_io_rlock_obj:
                         if getattr(nodes[0].serial, 'rh_reopen_pending', False):

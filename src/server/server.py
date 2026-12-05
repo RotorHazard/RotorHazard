@@ -3229,7 +3229,9 @@ def on_list_serial_ports(*args):
     led_port = RaceContext.serverconfig.get_item('LED', 'SERIAL_CTRLR_PORT')
     if led_port:
         configured.append(led_port)
-    return SerialPortInfo.list_serial_ports(configured)
+    rh_interface = RaceContext.interface.get_rh_interface()
+    open_ports = rh_interface.get_open_serial_ports() if rh_interface and hasattr(rh_interface, 'get_open_serial_ports') else {}
+    return SerialPortInfo.list_serial_ports(configured, open_ports)
 
 @SOCKET_IO.on('get_serial_port_status')
 @requires_socketio_auth
@@ -4284,8 +4286,9 @@ def initialize_rh_interface():
     RaceContext.interface.add_callbacks()
     RaceContext.interface.reindex_nodes()
     # ports that exist but yielded no node at startup are not tried again by the periodic check
+    #  (except network ports, which are tried again whenever a node answers there)
     try:
-        check_serial_ports_appeared.seen_present = present_unopened_serial_ports() or set()
+        check_serial_ports_appeared.seen_present = present_unopened_serial_ports(False) or set()
     except Exception:
         logger.exception("Error checking for unopened serial ports")
     return True
@@ -4296,7 +4299,8 @@ SERIAL_PORTS_LOCK = gevent.lock.RLock()  # serializes opening/closing of serial 
 def check_serial_ports_appeared():
     '''Opens configured serial ports that were not available so far once they appear
        (e.g. USB node plugged in after server start); a port that appears but yields
-       no node is not tried again until it disappears and reappears'''
+       no node is not tried again until it disappears and reappears (a network port
+       is tried again whenever a node answers there)'''
     if RaceContext.race.race_status != RaceStatus.READY or not SERIAL_PORTS_LOCK.acquire(blocking=False):
         return
     try:
@@ -4315,7 +4319,7 @@ def check_serial_ports_appeared():
 
 check_serial_ports_appeared.seen_present = set()
 
-def present_unopened_serial_ports():
+def present_unopened_serial_ports(include_url_ports=True):
     '''Returns the configured serial ports that exist but are not open (None if there is no RH interface)'''
     import util.SerialPortInfo as SerialPortInfo
     rh_interface = RaceContext.interface.get_rh_interface()
@@ -4323,7 +4327,8 @@ def present_unopened_serial_ports():
         return None
     open_ports = rh_interface.get_serial_port_names()
     return set(port for port in (RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or []) \
-               if port not in open_ports and SerialPortInfo.port_present(port))
+               if port not in open_ports and (include_url_ports or not SerialPortInfo.is_url_port(port)) and \
+               SerialPortInfo.port_present(port))
 
 def apply_serial_ports_change(old_ports, new_ports):
     '''Opens added and closes removed serial ports without a server restart; returns a dict with
@@ -4352,14 +4357,16 @@ def apply_serial_ports_change(old_ports, new_ports):
         return {'restart': True, 'attempted': [], 'failed': []}
     removed_nodes = rh_interface.remove_serial_ports(removed_ports) if removed_ports else []
     new_nodes = rh_interface.add_serial_ports(added_ports) if added_ports else []
-    # nodes on newly opened ports take the seats of nodes whose serial port was lost (e.g. node moved to another USB socket)
+    # nodes on newly opened ports take the seats of nodes whose serial port was lost (e.g. node moved to another USB socket);
+    #  a lost network port keeps its seats, as its address says which node it is
     replaced = []  # (lost port, its nodes, new nodes in their seats)
     if new_nodes:
         lost_ports = []
         for node in RaceContext.interface.nodes:  # (seat order)
             serial_obj = getattr(node, 'serial', None)
             if node in rh_interface.nodes and serial_obj is not None and getattr(serial_obj, 'rh_reopen_pending', False) and \
-                    not getattr(serial_obj, 'rh_removed', False) and serial_obj.port not in lost_ports:
+                    not getattr(serial_obj, 'rh_removed', False) and serial_obj.port not in lost_ports and \
+                    not SerialPortInfo.is_url_port(serial_obj.port):
                 lost_ports.append(serial_obj.port)
         new_ports = []
         for node in new_nodes:
@@ -4400,7 +4407,12 @@ def apply_serial_ports_change(old_ports, new_ports):
         RaceContext.rhui.emit_refresh_page()
     # an added port that yielded no node is not tried again by the periodic check until it disappears and reappears
     failed_ports = [port for port in added_ports if port not in rh_interface.get_serial_port_names()]
-    check_serial_ports_appeared.seen_present.update(failed_ports)
+    #  (except a network port, which is tried again whenever a node answers there)
+    for port in failed_ports:
+        if SerialPortInfo.is_url_port(port):
+            check_serial_ports_appeared.seen_present.discard(port)
+        else:
+            check_serial_ports_appeared.seen_present.add(port)
     return {'restart': False, 'attempted': added_ports + dup_ports, 'failed': failed_ports + dup_ports}
 
 # Create and save server/node information

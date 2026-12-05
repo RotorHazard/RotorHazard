@@ -14,6 +14,10 @@ import re
 import sys
 import logging
 
+if __name__ == '__main__':
+    sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'interface'))
+from url_port import is_url_port, url_port_answers
+
 logger = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform.startswith('win')
@@ -29,6 +33,8 @@ def _norm_key(path):
     if not path:
         return ''
     path = str(path).strip()
+    if is_url_port(path):  # network port: compared as given (not a file path)
+        return path.lower()
     if IS_WINDOWS:
         path = path.upper()
         if path.startswith('\\\\.\\'):
@@ -128,7 +134,10 @@ def _comports():
 
 
 def port_present(port):
-    '''Returns True if the given serial port currently exists (without opening it).'''
+    '''Returns True if the given serial port currently exists (without opening it). A network port
+       ("socket://host:port"; not to be called while it is open) exists while a node answers there.'''
+    if is_url_port(port):
+        return url_port_answers(port)
     if not IS_WINDOWS:
         return bool(port) and os.path.exists(str(port).strip())
     try:
@@ -138,8 +147,9 @@ def port_present(port):
     return bool(port_infos) and _norm_key(port) in (_norm_key(p.device) for p in port_infos)
 
 
-def list_serial_ports(configured_ports=None):
+def list_serial_ports(configured_ports=None, open_ports=None):
     '''
+    'open_ports' is {port: connected flag} for the ports in use; network ports among them are not probed.
     Returns a dict describing the serial ports available to this process:
       platform, user, groups (POSIX), pyserial (bool), ports (list), configured_missing (list)
     Each port entry: device, recommended, aliases, description, hwid, manufacturer,
@@ -147,6 +157,8 @@ def list_serial_ports(configured_ports=None):
     '''
     configured_ports = [p for p in (configured_ports or []) if p]
     configured_keys = {_norm_key(p): p for p in configured_ports}
+
+    open_keys = {_norm_key(p): connected for p, connected in (open_ports or {}).items()}
 
     result = _process_info()
     port_infos = _comports()
@@ -229,6 +241,28 @@ def list_serial_ports(configured_ports=None):
                 ports.append(make_entry(target))
 
     ports.sort(key=lambda p: p['device'])
+
+    # configured network ports, listed after the local ones (missing while no node answers)
+    for cfg_key, cfg in configured_keys.items():
+        if is_url_port(cfg) and cfg_key not in seen:
+            seen.add(cfg_key)
+            present = open_keys[cfg_key] if cfg_key in open_keys else url_port_answers(cfg)
+            ports.append({
+                'device': cfg,
+                'aliases': [],
+                'description': 'Network node' if present else 'Network node (not responding)',
+                'hwid': None,
+                'manufacturer': None,
+                'product': None,
+                'serial_number': None,
+                'vid': None,
+                'pid': None,
+                'location': None,
+                'access': 'ok' if present else 'missing',
+                'recommended': cfg,
+                'configured': cfg,
+            })
+
     result['ports'] = ports
     result['configured_missing'] = [cfg for cfg_key, cfg in configured_keys.items() if cfg_key not in seen]
     return result
