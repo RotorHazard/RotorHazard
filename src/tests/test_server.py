@@ -327,6 +327,102 @@ class ServerTest(unittest.TestCase):
     def test_trackside_stop_race(self):
         resp = self.client.emit('ts_race_stop')
 
+# Cluster race-start sync
+
+    class _StandInSecondary:
+        '''Records what the cluster sends it, in place of a connected secondary timer.'''
+        def __init__(self, mirror, time_diff_ms):
+            self.isMirrorMode = mirror
+            self.recEventsFlag = mirror
+            self.timeDiffMedianMs = time_diff_ms
+            self.sent = []
+
+        def emit(self, event, data=None):
+            self.sent.append((event, dict(data) if isinstance(data, dict) else data))
+
+    def _stand_in_cluster(self, *secondaries):
+        from ClusterNodeSet import ClusterNodeSet
+        cluster = ClusterNodeSet(server.RaceContext.language, server.Events)
+        for secondary in secondaries:
+            cluster.addSecondary(secondary)
+        return cluster
+
+    def _restore_race_after(self):
+        race = server.RaceContext.race
+        prev_format, prev_heat = race.format, race.current_heat
+        def restore():
+            race.stop()
+            race.discard_laps()
+            race.format = prev_format
+            race.set_heat(prev_heat, silent=True)
+        self.addCleanup(restore)
+
+    def test_cluster_split_corrections_per_secondary(self):
+        split_a = self._StandInSecondary(False, 100)
+        split_b = self._StandInSecondary(False, 200)
+        cluster = self._stand_in_cluster(split_a, split_b)
+        cluster.emitToSplits('stage_race', {'start_time_epoch_ms': 1000}, addTimeCorrFlag=True)
+        gevent.sleep(0.1)
+        # each split gets its own clock correction
+        self.assertEqual(split_a.sent[0][1]['correction_ms'], 100)
+        self.assertEqual(split_b.sent[0][1]['correction_ms'], 200)
+
+    def test_cluster_mirror_gets_correction(self):
+        mirror = self._StandInSecondary(True, 300)
+        cluster = self._stand_in_cluster(mirror)
+        cluster.emitEventTrigger({'evt_name': Evt.RACE_STAGE, 'evt_args': '{}'})
+        gevent.sleep(0.1)
+        # a mirror is staged by the forwarded event, so it needs its clock correction there
+        self.assertEqual(mirror.sent[0][0], 'cluster_event_trigger')
+        self.assertEqual(mirror.sent[0][1].get('correction_ms'), 300)
+
+    def test_cluster_time_diff_with_zero_transit(self):
+        from types import SimpleNamespace
+        import ClusterNodeSet
+        from util.RunningMedian import RunningMedian
+        secondary = SimpleNamespace(id=0, address='test', lastContactTime=99.0, numContacts=0, lastCheckQueryTime=100.0,
+                                    latencyAveragerObj=ClusterNodeSet.Averager(10), timeDiffMedianObj=RunningMedian(30),
+                                    timeDiffMedianMs=0, monotonic_to_epoch_millis=lambda secs: secs * 1000.0)
+        # response read at the same monotonic() value as the query, as on Windows with a fast reply
+        with mock.patch.object(ClusterNodeSet, 'monotonic', return_value=100.0):
+            ClusterNodeSet.SecondaryNode.on_check_secondary_response(secondary, {'timestamp': 105000.0})
+        self.assertEqual(secondary.timeDiffMedianMs, 5000)
+
+    def test_mirror_stage_uses_primary_start(self):
+        from time import monotonic
+        from ClusterNodeSet import SecondaryNode
+        self._restore_race_after()
+        serverstate = server.RaceContext.serverstate
+        assigned_ms = serverstate.monotonic_to_epoch_millis(monotonic() + 3.0)
+        with mock.patch.object(server, 'Server_secondary_mode', SecondaryNode.MIRROR_MODE):
+            self.client.emit('cluster_event_trigger', {
+                'evt_name': Evt.RACE_STAGE,
+                'evt_args': json.dumps({'server_start_epoch_ms': assigned_ms}),
+                'correction_ms': 250,
+            })
+        self.assertAlmostEqual(server.RaceContext.race.start_time_epoch_ms, assigned_ms + 250, delta=2)
+
+    def test_stage_assigned_start_after_slow_setup(self):
+        from time import monotonic
+        self._restore_race_after()
+        interface = server.RaceContext.interface
+        set_all_frequencies = interface.set_all_frequencies
+        def slow_set_all_frequencies(*args, **kwargs):
+            gevent.sleep(1.0)  # like a mirror with many nodes
+            return set_all_frequencies(*args, **kwargs)
+        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() + 1.5)
+        with mock.patch.object(interface, 'set_all_frequencies', slow_set_all_frequencies):
+            server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
+        # the assigned start is still 0.5 s away after setup, so it should be used
+        self.assertAlmostEqual(server.RaceContext.race.start_time_epoch_ms, assigned_ms, delta=2)
+
+    def test_stage_rejected_assigned_start_logged(self):
+        from time import monotonic
+        self._restore_race_after()
+        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() - 1.0)
+        with self.assertLogs('RHRace', level='WARNING'):
+            server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
+
 # RHAPI
 
     def test_api_root(self):
