@@ -42,6 +42,8 @@ JUMP_TO_BOOTLOADER = 0x7E   # jump to bootloader for flash update
 LAPSTATS_FLAG_CROSSING = 0x01  # crossing is in progress
 LAPSTATS_FLAG_PEAK = 0x02      # reported extremum is peak
 
+HISTORY_GAP_SETTLE_SECS = 0.5  # time after node settings are restored before its RSSI is used to end a history gap
+
 # upper-byte values for SEND_STATUS_MESSAGE payload (lower byte is data)
 STATMSG_SDBUTTON_STATE = 0x01    # shutdown button state (1=pressed, 0=released)
 STATMSG_SHUTDOWN_STARTED = 0x02  # system shutdown started
@@ -223,6 +225,7 @@ class RHInterface(BaseHardwareInterface):
             self.set_enter_at_level(node_index, enter_at_level)
             self.set_exit_at_level(node_index, exit_at_level)
             node.rh_restored_count = reopen_count
+            node.history_gap_settle_time = monotonic() + HISTORY_GAP_SETTLE_SECS
             logger.info("Restored settings for node {} after reconnect: Freq={}, EnterAt={}, ExitAt={}".format( \
                         node.index+1, node.frequency, node.enter_at_level, node.exit_at_level))
 
@@ -349,6 +352,13 @@ class RHInterface(BaseHardwareInterface):
         for node in list(self.nodes):  # (copy, as serial ports may be added or removed during the loop)
             if node not in self.nodes:  # node removed with its serial port during this loop
                 continue
+            if getattr(getattr(node, 'serial', None), 'rh_reopen_pending', False) and \
+                    not getattr(node, 'history_gap_flag', False):  # serial port just lost
+                node.history_gap_flag = True
+                node.history_gap_settle_time = None
+                last_ok = getattr(node, 'last_read_ok_time', None)
+                if last_ok is not None and node.history_times:
+                    self.add_history_gap_entry(node, node.current_rssi, last_ok)
             self._check_restore_node_settings(node)
             if node.frequency:
                 if node.api_valid_flag or node.api_level >= 5:
