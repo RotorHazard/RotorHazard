@@ -203,7 +203,7 @@ def multiLapGrid(args):
     active_nodes.sort()
 
     for line in leaderboard:
-        if line['node'] < 4:
+        if active_nodes.index(line['node']) < 4:
             if line['laps']:
                 if line['laps'] <= 19:
                     text = str(line['laps'])
