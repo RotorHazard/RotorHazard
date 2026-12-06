@@ -187,7 +187,7 @@ def register_handlers(args):
             None,
             [
                 UIField('advances_per_heat', "Advances per heat", UIFieldType.BASIC_INT, placeholder="Auto"),
-                UIField('qualifiers_per_heat', "Seeded slots per heat", UIFieldType.BASIC_INT, placeholder="Auto"),
+                UIField('qualifiers_per_heat', "Seeded slots per heat", UIFieldType.BASIC_INT, placeholder="Auto", desc="Equivalent to number eliminated"),
                 UIField('total_pilots', "Pilots in class", UIFieldType.BASIC_INT, placeholder="Auto", desc="Used only with input class"),
                 UIField('seed_offset', "Seed from rank", UIFieldType.BASIC_INT, value=1),
                 UIField('suffix', "Heat title suffix", UIFieldType.TEXT, placeholder="Main", value="Main"),
