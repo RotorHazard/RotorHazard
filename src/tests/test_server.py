@@ -376,6 +376,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(mirror.sent[0][0], 'cluster_event_trigger')
         self.assertEqual(mirror.sent[0][1].get('correction_ms'), 300)
 
+    def test_cluster_time_diff_with_zero_transit(self):
+        from types import SimpleNamespace
+        import ClusterNodeSet
+        from util.RunningMedian import RunningMedian
+        secondary = SimpleNamespace(id=0, address='test', lastContactTime=99.0, numContacts=0, lastCheckQueryTime=100.0,
+                                    latencyAveragerObj=ClusterNodeSet.Averager(10), timeDiffMedianObj=RunningMedian(30),
+                                    timeDiffMedianMs=0, monotonic_to_epoch_millis=lambda secs: secs * 1000.0)
+        # response read at the same monotonic() value as the query, as on Windows with a fast reply
+        with mock.patch.object(ClusterNodeSet, 'monotonic', return_value=100.0):
+            ClusterNodeSet.SecondaryNode.on_check_secondary_response(secondary, {'timestamp': 105000.0})
+        self.assertEqual(secondary.timeDiffMedianMs, 5000)
+
     def test_mirror_stage_uses_primary_start(self):
         from time import monotonic
         from ClusterNodeSet import SecondaryNode

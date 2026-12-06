@@ -306,12 +306,17 @@ class RHRace():
                 hide_stage_timer = False
                 stage_signal_leadtime = float(self._racecontext.serverconfig.get_item('GENERAL', 'SYNC_LEADTIME_SECS'))
                 if assigned_start:
-                    self.stage_time_monotonic = monotonic() + stage_signal_leadtime
-                    if assigned_start > self.stage_time_monotonic:
+                    now_monotonic = monotonic()
+                    # uses the assigned start while it is still ahead, including when the setup above took part of the lead time
+                    if assigned_start > now_monotonic:
+                        self.stage_time_monotonic = min(now_monotonic + stage_signal_leadtime, assigned_start)
                         staging_tones = 0
                         hide_stage_timer = True
                         self.start_time_monotonic = assigned_start
                         assigned_start_ok_flag = True
+                    else:
+                        logger.warning("Assigned race start not used, as it passed {:.0f} ms ago (correction={} ms); using this timer's own staging".\
+                                       format((now_monotonic - assigned_start) * 1000, data.get('correction_ms', 0) if data else 0))
 
                 if not assigned_start_ok_flag:
                     staging_fixed_ms = (0 if race_format.staging_fixed_tones <= 1 else race_format.staging_fixed_tones - 1) * 1000

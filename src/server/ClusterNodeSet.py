@@ -683,7 +683,8 @@ class SecondaryNode:
                 self.lastContactTime = nowTime
                 self.numContacts += 1
                 transitTime = nowTime - self.lastCheckQueryTime if self.lastCheckQueryTime > 0 else 0
-                if transitTime > 0:
+                # a zero transit time is accepted, as monotonic() on Windows advances only every 15.6 ms
+                if self.lastCheckQueryTime > 0 and transitTime >= 0:
                     self.latencyAveragerObj.addItem(int(round(transitTime * 1000)))
                     if data:
                         secondaryTimestamp = data.get('timestamp', 0)
@@ -903,13 +904,19 @@ class ClusterNodeSet:
 
     def emitToSplits(self, event, data=None, addTimeCorrFlag=False):
         for secondary in self.splitSecondaries:
+            sec_data = data
             if addTimeCorrFlag and type(data) is dict:
-                data['correction_ms'] = secondary.timeDiffMedianMs
-            gevent.spawn(secondary.emit, event, data)
+                sec_data = dict(data)  # own copy, as each secondary has its own correction
+                sec_data['correction_ms'] = secondary.timeDiffMedianMs
+            gevent.spawn(secondary.emit, event, sec_data)
 
     def emitEventTrigger(self, data = None):
         for secondary in self.recEventsSecondaries:
-            gevent.spawn(secondary.emit, 'cluster_event_trigger', data)
+            sec_data = data
+            if type(data) is dict:
+                sec_data = dict(data)  # own copy with this secondary's clock correction, used by mirrors at race stage
+                sec_data['correction_ms'] = secondary.timeDiffMedianMs
+            gevent.spawn(secondary.emit, 'cluster_event_trigger', sec_data)
 
     def getClusterStatusInfo(self):
         nowTime = monotonic()
