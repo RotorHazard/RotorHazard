@@ -293,7 +293,11 @@ class RHMarshal {
 		if (self.race.history_times.length) {
 			self.race.start_time_data = self.race.history_times[0];
 			self.race.end_time = self.race.history_times[self.race.history_times.length - 1];
-			self.graph.options.minValue = Math.min.apply(null, self.race.history_values) - 2;
+			if (self.race.marshal_type == self.MARSHAL_TYPE.PASS_PEAK_ONLY) {
+				self.graph.options.minValue = 0
+			} else {
+				self.graph.options.minValue = Math.min.apply(null, self.race.history_values) - 2;
+			}
 			self.graph.options.maxValue = Math.max.apply(null, self.race.history_values) + 2;
 		} else {
 			self.race.start_time_data = self.race.start_time;
