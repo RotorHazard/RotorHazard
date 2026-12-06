@@ -222,15 +222,17 @@ class HeatAutomator:
                             assigned_node_index = None
 
                     if assigned_node_index is None:
-                        available_seats.append({
-                            'idx': node_index,
-                            'frq': {
-                                'f': profile_freqs["f"][node_index],
-                                'b': profile_freqs["b"][node_index],
-                                'c': profile_freqs["c"][node_index]
-                                },
-                            'matches': []
-                            })
+                        # don't consider seat available if frequncy is a duplicate
+                        if not any(seat.get('frq').get('f') == profile_freqs["f"][node_index] for seat in available_seats):
+                            available_seats.append({
+                                'idx': node_index,
+                                'frq': {
+                                    'f': profile_freqs["f"][node_index],
+                                    'b': profile_freqs["b"][node_index],
+                                    'c': profile_freqs["c"][node_index]
+                                    },
+                                'matches': []
+                                })
 
             # get frequency matches from pilots
             for slot in slots:

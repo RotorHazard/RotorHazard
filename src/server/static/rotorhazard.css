@@ -3039,6 +3039,7 @@ button.color-picker {
 	flex-direction: column;
 	justify-content: center;
 	padding: 1rem;
+	z-index: 2000;
 }
 
 .heat-plan .channel-selector-ui h3 {
