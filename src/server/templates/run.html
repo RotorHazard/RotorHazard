@@ -2578,11 +2578,79 @@
 			document.getElementById('marshal-dialog').close();
 		});
 
+		var m_seat_index = null;  // seat shown in the marshal dialog
+		var m_load_node_pending = false;
+
+		if ('{{ getConfig('TIMING', 'calibrationMode') }}' == '0') {
+			$('#m-load-transitions').prop('hidden', false);
+			$('#m-save-transitions').prop('hidden', false);
+		}
+
+		$('#m-load-transitions').click(function(){
+			if (m_seat_index !== null) {
+				m_load_node_pending = true;  // applied when the server's enter_and_exit_at_levels reply arrives
+				socket.emit('load_data', {'load_types': ['enter_and_exit_at_levels']});
+			}
+		});
+
+		socket.on('enter_and_exit_at_levels', function (msg) {
+			if (m_load_node_pending) {
+				m_load_node_pending = false;
+				if (document.getElementById('marshal-dialog').open && m_seat_index !== null) {
+					marshal.loadEnterExit(msg.enter_at_levels[m_seat_index], msg.exit_at_levels[m_seat_index]);
+				}
+			}
+		});
+
+		$('#m-save-transitions').click(function(){
+			if (m_seat_index !== null) {
+				var data = {
+					node: m_seat_index,
+					enter_at_level: parseInt($('#m-enterat').val()),
+					exit_at_level: parseInt($('#m-exitat').val()),
+				};
+				if (!Number.isNaN(data.enter_at_level)) {
+					socket.emit('set_enter_at_level', data);
+				}
+				if (!Number.isNaN(data.exit_at_level)) {
+					socket.emit('set_exit_at_level', data);
+				}
+				push_message(__('Enter/Exit points saved to active node'));
+			}
+		});
+
+		$('#m-auto-calibrate').click(function(){
+			if (m_seat_index !== null) {
+				socket.emit('suggest_calibration', {
+					'pilotrace_id': null,
+					'node': m_seat_index,
+				});
+			}
+		});
+
+		socket.on('calibration_suggestion', function (msg) {
+			if (msg.pilotrace_id !== null || !document.getElementById('marshal-dialog').open || msg.node != m_seat_index) {
+				return;  // not for the seat shown in the marshal dialog
+			}
+			if (msg.enter_at === null) {
+				var reasons = {
+					no_history: __('Auto calibration found no RSSI data for this pilot'),
+					pass_peak_only: __('Auto calibration needs RSSI data, but this node records only pass peaks'),
+					weak_signal: __('Auto calibration found the RSSI signal too weak to show gate passes'),
+					no_gate_passes: __('Auto calibration could not determine valid gate passes in the RSSI data'),
+				};
+				push_message(reasons[msg.reason] || __('Auto calibration could not determine values'));
+			} else {
+				marshal.setEnterExit(msg.enter_at, msg.exit_at);  // fills the fields and recalculates
+			}
+		});
+
 		$('.node-graph').click(function(){
 			var seat_index = parseInt($(this).data('node'));
 			if (marshal_mode) {
 				// open local marshaling
 				document.getElementById('marshal-dialog').showModal();
+				m_seat_index = seat_index;
 
 				seat = rotorhazard?.nodes[seat_index]?.marshal_data;
 				pilot_args = {
@@ -2603,6 +2671,7 @@
 				$('#m-exitat').val(rotorhazard.nodes[seat_index].exit_at_level);
 
 				// Show appropriate UI
+				$('#m-auto-calibrate').prop('hidden', seat.marshal_type == marshal.MARSHAL_TYPE.PASS_PEAK_ONLY);
 				if (rotorhazard?.current_heatNodes[seat_index]?.pilot_id) {
 					$('#m-save-laps').prop('disabled', false);
 				} else {
@@ -3267,6 +3336,7 @@
 					<input type="number" id="m-exitat" value="" placeholder="{{ __('ExitAt') }}" />
 					<button id="m-load-transitions" hidden>{{ __('Load from Node') }}</button>
 					<button id="m-save-transitions" hidden>{{ __('Save to Node') }}</button>
+					<button id="m-auto-calibrate">{{ __('Auto Adjust') }}</button>
 				</div>
 				<div class="control-block">
 					<h3>{{ __('Modify') }}</h3>
