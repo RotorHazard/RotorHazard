@@ -3088,7 +3088,7 @@
 			<button data-mfp-src="#reboot_confirm" class="btn-danger open-mfp-popup">{{ __('Reboot') }}</button>
 			{% endif %}
 			<a href="#restart_confirm" class="btn-danger button-like open-mfp-popup">{{ __('Restart') }}</a>
-			{% if Debug %}
+			{% if Debug or not is_raspberry_pi %}
 			<button data-mfp-src="#kill_server_confirm" class="btn-danger open-mfp-popup">{{ __('Kill Server') }}</button>
 			{% endif %}
 			<a href="/hardwarelog" class="debug button-like">{{ __('Server Log') }}</a>
