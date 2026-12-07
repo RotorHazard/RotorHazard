@@ -610,6 +610,28 @@ dialog > button {
 	margin-top: 0.75rem;
 }
 
+/* node modules (Advanced Settings): one block per module, with its info, settings and messages */
+.node-module {
+	margin-top: 1.5rem;
+}
+
+.node-module:first-child {
+	margin-top: 0;
+}
+
+.node-module h3 {
+	overflow-wrap: anywhere;
+}
+
+.node-module-info li {
+	overflow-wrap: anywhere;
+}
+
+.node-module-message.error {
+	color: hsl(8.2, 86.5%, 53.7%);
+	font-weight: bold;
+}
+
 .serial-port-list-table .serial-port-details {
 	cursor: help;
 }

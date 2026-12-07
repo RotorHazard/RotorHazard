@@ -192,6 +192,7 @@ import PageCache
 from util.ButtonInputHandler import ButtonInputHandler
 import util.stm32loader as stm32loader
 import util.esp32flasher as esp32flasher
+import util.node_modules as node_modules
 from interface_mapper import InterfaceMapper, InterfaceType
 
 # Events manager
@@ -692,6 +693,8 @@ def render_advanced_settings():
                            getOption=RaceContext.rhdata.get_option,
                            getConfig=RaceContext.serverconfig.get_item,
                            mockSignals=MockSignal.get_signals(),
+                           nodeModules=[module.summary() for module in \
+                                        node_modules.find_node_modules(RaceContext.interface.get_rh_interface())],
                            __=__,
                            Debug=RaceContext.serverconfig.get_item('GENERAL', 'DEBUG'))
 
@@ -3395,6 +3398,58 @@ def on_select_fwupd_port(data):
     logger.info("Serial port '{}' selected for node firmware update ({}{})".format(port, typeStr, \
                 (", version=" + versionStr) if versionStr else ""))
     return {'ok': True, 'type': typeStr}
+
+# returns the given node-module data (from 'read()') with its labels translated
+def translateNodeModuleData(data):
+    data['info'] = [[__(label), value] for label, value in data['info']]
+    for spec in data['settings_spec']:
+        spec['label'] = __(spec['label'])
+        if spec.get('desc'):
+            spec['desc'] = __(spec['desc'])
+        if spec.get('options'):
+            spec['options'] = [[value, __(text)] for value, text in spec['options']]
+    return data
+
+@SOCKET_IO.on('get_node_module')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_get_node_module(data):
+    '''Returns (via ack callback) the info and settings read from the node module on the given serial port:
+       a dict with 'ok' and either 'info', 'settings' and 'settings_spec', or 'error' '''
+    port = data.get('port') if data else None
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not module:
+        return {'ok': False, 'error': __("No node module found on serial port {}").format(port)}
+    try:
+        result = translateNodeModuleData(module.read())
+    except RuntimeError as ex:
+        logger.info("Unable to read node module on port '{}': {}".format(port, ex))
+        return {'ok': False, 'error': str(ex)}
+    result['ok'] = True
+    result['race_ready'] = (RaceContext.race.race_status == RaceStatus.READY)  # (changes allowed)
+    return result
+
+@SOCKET_IO.on('set_node_module')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_set_node_module(data):
+    '''Applies the given settings to the node module on the given serial port (and saves them on the module if
+       'save' is true); returns (via ack callback) a dict with 'ok', and 'errors' or 'rejected' if not done'''
+    port = data.get('port') if data else None
+    if RaceContext.race.race_status != RaceStatus.READY:
+        return {'ok': False, 'rejected': 'race'}
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not module:
+        return {'ok': False, 'errors': [__("No node module found on serial port {}").format(port)]}
+    try:
+        errors = module.apply(data.get('settings'), bool(data.get('save')))
+    except RuntimeError as ex:
+        errors = [str(ex)]
+    if errors:
+        logger.warning("Unable to update node module on port '{}': {}".format(port, "; ".join(errors)))
+        return {'ok': False, 'errors': errors}
+    logger.info("Node module on port '{}' updated{}".format(port, " and saved" if data.get('save') else ""))
+    return {'ok': True}
 
 @SOCKET_IO.on('list_serial_ports')
 @requires_socketio_auth

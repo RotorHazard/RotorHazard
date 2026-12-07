@@ -28,6 +28,8 @@ DEF_S32BPILL_SERIAL_PORTS = ["ttyAMA0", "serial0"]
 REOPEN_INTERVAL_SECS = 2.0  # time between attempts to reopen a serial port lost due to an I/O error
 REOPEN_S32_DELAY_SECS = 0.25  # delay after reopening an S32_BPill port before communicating with the node
 SERIAL_WRITE_TIMEOUT_SECS = 1.0  # limit for a blocked write while probing for a node (e.g. Bluetooth serial port with no remote device)
+TEXT_COMMAND_TIMEOUT_SECS = 1.0  # limit for the reply to a text command sent to a node module
+TEXT_REPLY_MAX_BYTES = 8192  # limit for the length of a text-command reply
 try:
     import termios
     SERIAL_PORT_ERRORS = (IOError, termios.error)  # termios.error: tcflush on a vanished device (Linux)
@@ -319,6 +321,27 @@ class SerialNode(Node):
                     if retry_count > MAX_RETRY_COUNT:  # error persists (e.g. USB node unplugged); close port and reopen later
                         self.handle_port_error(interface, err)
             return success
+
+    def send_text_command(self, interface, line_str, timeout_secs=TEXT_COMMAND_TIMEOUT_SECS):
+        '''Sends a text command line (as accepted between binary commands by node modules such as Widscan58)
+           and returns the reply line (without its line ending), or None if no reply was received'''
+        with node_io_rlock_obj:  # only allow one greenlet at a time
+            if not self.port_available(interface):
+                return None
+            try:
+                self.serial.flushInput()
+                self.serial.write((line_str + '\n').encode('ascii'))
+                reply_data = bytearray()
+                deadline = monotonic() + timeout_secs
+                while monotonic() < deadline and len(reply_data) < TEXT_REPLY_MAX_BYTES:
+                    reply_data.extend(self.serial.read(max(self.serial.in_waiting, 1)))
+                    end_pos = reply_data.find(b'\n')
+                    if end_pos >= 0:
+                        return reply_data[:end_pos].decode('utf-8', 'replace').rstrip('\r')
+                self.node_log(interface, "No reply to text command '{}' on port {}".format(line_str, self.serial.port))
+            except SERIAL_PORT_ERRORS as err:
+                self.node_log(interface, "Error sending text command '{}' on port {}: {}".format(line_str, self.serial.port, err))
+            return None
 
     def check_set_multi_node_index(self, interface):
         # check if need to set different node index on multi-node processor and set if needed
