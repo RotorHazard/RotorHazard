@@ -23,6 +23,7 @@ ESPTOOL_MIN_VERSION = "4.8.1"  # first version with ESP32-C5 support
 ESPTOOL_REQ_STR = "esptool>=" + ESPTOOL_MIN_VERSION
 MAX_PACKAGE_SIZE = 8000000
 MANIFEST_NAME = "manifest.json"
+ERASE_SRC_MAX_SIZE = 1  # .bin file of at most this size selects an erase of an ESP32 node
 ESPTOOL_ATTEMPTS = 3  # esptool runs, while it fails before writing to flash
 ESPTOOL_RETRY_DELAY_SECS = 1.0
 ESPTOOL_WRITE_PREFIXES = ("Writing at", "Wrote ")  # esptool output once writing to flash has started
@@ -31,6 +32,22 @@ ESPTOOL_PART_START_PREFIXES = ("Writing '", "Compressed ")  # esptool output at 
 ESPTOOL_PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 ESPTOOL_PROGRESS_STEP_PCT = 25.0  # write progress shown about every this many percent
 PORT_WAIT_SECS = 5.0  # time to wait for a missing serial port to appear
+# on-board (host) UART device names (such as /dev/serial0 on Raspberry Pi), with no DTR/RTS lines for esptool to reset with
+HOST_UART_NAME_RE = re.compile(r"tty(AMA|S)\d+")
+FW_TEXT_BAUD = 921600  # baud rate of Widscan58 text commands on its UART pins
+FW_TEXT_MONITOR_CMD = (b"PROTOCOL MONITOR\n", b"OK\n")  # (lap-timer mode refuses BOOTLOADER)
+FW_TEXT_BOOTLOADER_CMD = (b"BOOTLOADER\n", b"OK BOOTLOADER\n")
+FW_TEXT_PROTOCOL_CMD = (b"PROTOCOL?\n", b"PROTOCOL ")  # (answered in lap-timer and monitor modes)
+FW_TEXT_REPLY_SECS = 1.0
+FW_START_WAIT_SECS = 6.0  # time to wait for the node firmware to answer after a reset
+FW_START_QUERY_SECS = 0.5
+ROM_BAUD = 115200  # baud rate of ESP32 boot-ROM output
+ROM_OUTPUT_MARKER = b"ESP-ROM:"  # start of ESP32 boot-ROM output (repeated while there is no valid firmware)
+ROM_OUTPUT_WAIT_SECS = 2.0
+BOOTLOADER_START_SECS = 0.5  # time for the chip to restart into ROM download mode
+GPIO_RESET_PIN = 17  # Raspberry Pi GPIO (pin 11) wired to the ESP32 EN (reset) pin, as for S32_BPill
+GPIO_BOOT_PIN = 27   # Raspberry Pi GPIO (pin 13) wired to the ESP32 BOOT pin (GPIO28 on the ESP32-C5)
+GPIO_PULSE_SECS = 0.1
 DOWNLOAD_HEADERS ={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:87.0) Gecko/20100101 Firefox/87.0"}
 
 # processor-type prefixes reported by ESP32 nodes that are flash-updated via esptool
@@ -46,6 +63,10 @@ ESP_IMAGE_MAGIC = 0xE9
 ESP_APP_DESC_OFFSET = 32  # (after image header and first segment header)
 ESP_APP_DESC_MAGIC = 0xABCD5432
 ESP_CHIP_IDS = {23: "ESP32-C5"}  # chip families by image-header chip id
+
+# returns True if given processor type is that of a node running firmware that accepts the bootloader text command
+def accepts_bootloader_cmd(proctype_str):
+    return bool(proctype_str) and proctype_str.startswith(ESP32_PROCTYPE_PREFIXES)
 
 # returns True if given processor type is that of an ESP32 node that is flash-updated via esptool
 def is_esp32_proctype(proctype_str):
@@ -93,8 +114,18 @@ def is_manifest_src(src_str):
 def is_fw_package_src(src_str):
     return bool(src_str) and (src_str.strip().lower().endswith(".zip") or is_manifest_src(src_str))
 
+# returns True if given source is a .bin file of at most one byte (such as 'empty.bin'), which selects an erase of
+#  the flash memory of an ESP32 node
+def is_erase_src(src_str):
+    if not (src_str and src_str.strip().lower().endswith(".bin")):
+        return False
+    try:
+        return len(load_package_data(src_str, True)) <= ERASE_SRC_MAX_SIZE
+    except Exception:
+        return False
+
 # reads given source (URL or local file) to bytes
-def load_package_data(src_str):
+def load_package_data(src_str, allow_empty=False):
     src_str = src_str.strip()
     if _is_url(src_str):
         resp = requests.get(src_str, headers=DOWNLOAD_HEADERS, timeout=60)
@@ -109,7 +140,7 @@ def load_package_data(src_str):
                 data = file_obj.read(MAX_PACKAGE_SIZE + 1)
         except FileNotFoundError:
             raise FwFileNotFoundError("File not found: {}".format(src_str))
-    if len(data) <= 0:
+    if len(data) <= 0 and not allow_empty:
         raise RuntimeError("File data size is zero")
     if len(data) > MAX_PACKAGE_SIZE:
         raise RuntimeError("File data size too large")
@@ -330,16 +361,154 @@ def install_esptool(output_fn):
     output_fn("Installed esptool version {}".format(get_esptool_version()))
     return True
 
-# returns esptool arguments for writing the given package to flash (esptool v5 or v4 syntax)
-def build_esptool_args(port_str, package, part_files, esptool_ver_str):
+# returns True if given serial port is an on-board (host) UART, such as /dev/serial0 on Raspberry Pi
+def is_host_uart_port(port_str):
+    if not port_str or sys.platform.startswith(("win", "darwin")):
+        return False
+    try:
+        name = os.path.basename(os.path.realpath(port_str.strip()))
+    except Exception:
+        return False
+    return bool(HOST_UART_NAME_RE.fullmatch(name))
+
+# reads from given open serial port until given reply is received; returns True if received
+def _read_reply(serial_obj, reply, timeout_secs):
+    data = b""
+    deadline = time.monotonic() + timeout_secs
+    while time.monotonic() < deadline:
+        data += serial_obj.read(max(1, serial_obj.in_waiting))
+        if reply in data:
+            return True
+    return False
+
+# sends the Widscan58 text commands that restart the chip into ROM download mode; returns True if acknowledged
+def send_bootloader_command(port_str, output_fn):
+    try:
+        import serial
+        with serial.Serial(port_str, FW_TEXT_BAUD, timeout=0.05) as serial_obj:
+            serial_obj.reset_input_buffer()
+            for cmd, reply in (FW_TEXT_MONITOR_CMD, FW_TEXT_BOOTLOADER_CMD):
+                serial_obj.write(cmd)
+                serial_obj.flush()
+                if not _read_reply(serial_obj, reply, FW_TEXT_REPLY_SECS):
+                    output_fn("No reply from node firmware to '{}' command".format(cmd.decode().strip()))
+                    return False
+        return True
+    except Exception as ex:
+        output_fn("Error sending bootloader command: {}".format(ex))
+        return False
+
+# returns True if the node firmware at the given port answers a text command within the given time
+def node_firmware_answers(port_str, wait_secs=FW_START_WAIT_SECS):
+    cmd, reply = FW_TEXT_PROTOCOL_CMD
+    deadline = time.monotonic() + wait_secs
+    try:
+        import serial
+        with serial.Serial(port_str, FW_TEXT_BAUD, timeout=0.05) as serial_obj:
+            while time.monotonic() < deadline:
+                serial_obj.write(cmd)
+                serial_obj.flush()
+                if _read_reply(serial_obj, reply, FW_START_QUERY_SECS):
+                    return True
+    except Exception:
+        pass
+    return False
+
+# returns True if ESP32 boot-ROM output (as from a module without valid firmware, which keeps restarting)
+#  is received at the given serial port within the given time
+def has_esp32_rom_output(port_str, wait_secs=ROM_OUTPUT_WAIT_SECS):
+    try:
+        import serial
+        with serial.Serial(port_str, ROM_BAUD, timeout=0.05) as serial_obj:
+            serial_obj.reset_input_buffer()
+            return _read_reply(serial_obj, ROM_OUTPUT_MARKER, wait_secs)
+    except Exception:
+        return False
+
+# restarts the node on the given on-board UART after flashing (via GPIO for esptool v4, as esptool v5 does a
+#  watchdog reset) and checks that its firmware answers; returns True if it does
+def restart_node(port_str, esptool_ver_str, output_fn):
+    if _version_tuple(esptool_ver_str) < (5,) and gpio_reset(False, output_fn):
+        output_fn("Reset node via GPIO{}".format(GPIO_RESET_PIN))
+    if node_firmware_answers(port_str):
+        output_fn("Node firmware is running")
+        return True
+    output_fn("Node firmware is not answering; press the reset button on the module or power-cycle the timer")
+    return False
+
+def _get_rh_gpio():
+    try:
+        try:
+            import util.RH_GPIO as rh_gpio
+        except ImportError:
+            import RH_GPIO as rh_gpio
+        return rh_gpio if rh_gpio.is_real_hw_GPIO() else None
+    except Exception:
+        return None
+
+# pulses the Raspberry Pi GPIO wired to the ESP32 reset pin, holding the one wired to its BOOT pin low if 'boot_flag'
+#  (for ROM download mode); returns False if hardware GPIO is not available
+def gpio_reset(boot_flag, output_fn):
+    rh_gpio = _get_rh_gpio()
+    if not rh_gpio:
+        return False
+    pins = (GPIO_RESET_PIN, GPIO_BOOT_PIN) if boot_flag else (GPIO_RESET_PIN,)
+    try:
+        rh_gpio.setmode(rh_gpio.BCM)
+        for pin in reversed(pins):
+            rh_gpio.setup(pin, rh_gpio.OUT)
+            rh_gpio.output(pin, rh_gpio.LOW)
+        time.sleep(GPIO_PULSE_SECS)
+        rh_gpio.output(GPIO_RESET_PIN, rh_gpio.HIGH)
+        time.sleep(GPIO_PULSE_SECS)
+        for pin in pins:
+            rh_gpio.setup(pin, rh_gpio.IN, pull_up_down=rh_gpio.PUD_UP)
+            rh_gpio.close_channel(pin)
+        return True
+    except Exception as ex:
+        output_fn("Error resetting node via GPIO: {}".format(ex))
+        return False
+
+# puts the ESP32 on the given on-board UART into ROM download mode, via a firmware command (if 'fw_cmd_flag';
+#  bytes sent to a chip already in download mode upset its baud-rate detection) or else via Raspberry Pi GPIO
+#  reset and boot lines; returns True if one was done
+def enter_download_mode(port_str, output_fn, fw_cmd_flag=True):
+    if fw_cmd_flag and send_bootloader_command(port_str, output_fn):
+        output_fn("Node firmware restarting into bootloader mode")
+        time.sleep(BOOTLOADER_START_SECS)
+        return True
+    if gpio_reset(True, output_fn):
+        output_fn("Reset node into bootloader mode via GPIO{} (reset) and GPIO{} (boot)".\
+                  format(GPIO_RESET_PIN, GPIO_BOOT_PIN))
+        return True
+    output_fn("Unable to put node into bootloader mode; hold its BOOT button while pressing its reset button")
+    return False
+
+# returns esptool arguments for running the given command (esptool v5 name) on the given chip (esptool v5 or v4
+#  syntax); for an on-board UART the chip is put into ROM download mode beforehand, and restarted via a watchdog
+#  reset (v5) or GPIO afterward
+def _esptool_cmd_args(port_str, chip_arg, cmd_str, esptool_ver_str, host_uart_flag):
     v5_flag = _version_tuple(esptool_ver_str) >= (5,)
-    args = ["--chip", package.chip_arg(), "--port", port_str, \
-            "--before", "default-reset" if v5_flag else "default_reset", \
-            "--after", "hard-reset" if v5_flag else "hard_reset", \
-            "write-flash" if v5_flag else "write_flash"]
+    if host_uart_flag:
+        before_str = "no-reset"
+        after_str = "watchdog-reset" if v5_flag else "no-reset"
+    else:
+        before_str = "default-reset"
+        after_str = "hard-reset"
+    if not v5_flag:
+        before_str, after_str, cmd_str = (x.replace("-", "_") for x in (before_str, after_str, cmd_str))
+    return ["--chip", chip_arg, "--port", port_str, "--before", before_str, "--after", after_str, cmd_str]
+
+# returns esptool arguments for writing the given package to flash (esptool v5 or v4 syntax)
+def build_esptool_args(port_str, package, part_files, esptool_ver_str, host_uart_flag=False):
+    args = _esptool_cmd_args(port_str, package.chip_arg(), "write-flash", esptool_ver_str, host_uart_flag)
     for (offset, _path, _data), file_str in zip(package.parts, part_files):
         args += ["0x{:x}".format(offset), file_str]
     return args
+
+# returns esptool arguments for erasing all of the flash memory (esptool v5 or v4 syntax)
+def build_esptool_erase_args(port_str, esptool_ver_str, host_uart_flag=False):
+    return _esptool_cmd_args(port_str, "auto", "erase-flash", esptool_ver_str, host_uart_flag)
 
 # shapes esptool output for display: the output of an attempt is held until connected to the chip (so a failed
 #  connection attempt can be shown as one line), write progress is shown about every 25 %, and temporary
@@ -390,13 +559,45 @@ class EsptoolOutputFilter:
                 return line
         return self.held[-1] if self.held else ""
 
-# writes given firmware package to the ESP32 at the given serial port; returns True if successful
-def flash_package(port_str, package, output_fn):
-    esptool_ver = get_esptool_version()
+# runs esptool with the given arguments for the ESP32 at the given serial port, retrying while it fails before
+#  writing to flash; for an on-board UART the firmware bootloader command is sent (if 'fw_cmd_flag') before the
+#  first attempt only; returns True if successful
+def _run_esptool(port_str, args, host_uart_flag, output_fn, path_names=None, fw_cmd_flag=False):
+    for attempt in range(1, ESPTOOL_ATTEMPTS + 1):
+        if host_uart_flag:
+            enter_download_mode(port_str, output_fn, fw_cmd_flag and attempt == 1)
+        # an ESP32 without firmware keeps restarting, so its USB port comes and goes
+        elif not port_present_fn(port_str, PORT_WAIT_SECS):
+            output_fn("Serial port {} not present".format(port_str))
+        output_filter = EsptoolOutputFilter(output_fn, path_names)
+        ret_val = _run_cmd([sys.executable, "-m", "esptool"] + args, output_filter)
+        if ret_val == 0:
+            output_filter.show_held()
+            return True
+        if output_filter.write_started or attempt >= ESPTOOL_ATTEMPTS:
+            output_filter.show_held()  # (no retry once writing to flash has started)
+            output_fn("esptool failed (exit code {})".format(ret_val))
+            return False
+        output_fn("Attempt {} of {} failed{}; retrying".format(attempt, ESPTOOL_ATTEMPTS, \
+                  (": " + output_filter.error_summary()) if not output_filter.connected else ""))
+        time.sleep(ESPTOOL_RETRY_DELAY_SECS)
+    return False
+
+# returns the installed esptool version string, or None (after showing a message) if a newer one is required
+def _check_esptool_version(port_str, output_fn):
     if esptool_needs_install():
         output_fn("esptool version {} or later is required".format(ESPTOOL_MIN_VERSION))
-        return False
+        return None
+    esptool_ver = get_esptool_version()
     output_fn("Using esptool version {}, port {}".format(esptool_ver, port_str))
+    return esptool_ver
+
+# writes given firmware package to the ESP32 at the given serial port; 'fw_cmd_flag' selects sending the firmware
+#  bootloader command (for a node running Widscan58 firmware on an on-board UART); returns True if successful
+def flash_package(port_str, package, output_fn, fw_cmd_flag=False):
+    esptool_ver = _check_esptool_version(port_str, output_fn)
+    if not esptool_ver:
+        return False
     with tempfile.TemporaryDirectory(prefix="rh_esp32fw_") as tmp_dir:
         part_files = []
         for idx, (_offset, path, data) in enumerate(package.parts):
@@ -404,23 +605,22 @@ def flash_package(port_str, package, output_fn):
             with open(file_str, "wb") as file_obj:
                 file_obj.write(data)
             part_files.append(file_str)
-        args = build_esptool_args(port_str, package, part_files, esptool_ver)
+        host_uart_flag = is_host_uart_port(port_str)
+        args = build_esptool_args(port_str, package, part_files, esptool_ver, host_uart_flag)
         path_names = {file_str: os.path.basename(path) for file_str, (_offset, path, _data) in \
                       zip(part_files, package.parts)}
-        for attempt in range(1, ESPTOOL_ATTEMPTS + 1):
-            # an ESP32 without firmware keeps restarting, so its USB port comes and goes
-            if not port_present_fn(port_str, PORT_WAIT_SECS):
-                output_fn("Serial port {} not present".format(port_str))
-            output_filter = EsptoolOutputFilter(output_fn, path_names)
-            ret_val = _run_cmd([sys.executable, "-m", "esptool"] + args, output_filter)
-            if ret_val == 0:
-                output_filter.show_held()
-                return True
-            if output_filter.write_started or attempt >= ESPTOOL_ATTEMPTS:
-                output_filter.show_held()  # (no retry once writing to flash has started)
-                output_fn("esptool failed (exit code {})".format(ret_val))
-                return False
-            output_fn("Attempt {} of {} failed{}; retrying".format(attempt, ESPTOOL_ATTEMPTS, \
-                      (": " + output_filter.error_summary()) if not output_filter.connected else ""))
-            time.sleep(ESPTOOL_RETRY_DELAY_SECS)
-    return False
+        if not _run_esptool(port_str, args, host_uart_flag, output_fn, path_names, fw_cmd_flag):
+            return False
+        if host_uart_flag:
+            restart_node(port_str, esptool_ver, output_fn)
+        return True
+
+# erases all of the flash memory of the ESP32 at the given serial port; 'fw_cmd_flag' as for 'flash_package()';
+#  returns True if successful
+def erase_flash(port_str, output_fn, fw_cmd_flag=False):
+    esptool_ver = _check_esptool_version(port_str, output_fn)
+    if not esptool_ver:
+        return False
+    host_uart_flag = is_host_uart_port(port_str)
+    args = build_esptool_erase_args(port_str, esptool_ver, host_uart_flag)
+    return _run_esptool(port_str, args, host_uart_flag, output_fn, fw_cmd_flag=fw_cmd_flag)

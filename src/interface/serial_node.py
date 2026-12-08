@@ -526,6 +526,17 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                         except Exception:
                             multi_count = 1
                             logger.log(fail_log_level, 'Error fetching READ_MULTINODE_COUNT for serial node', exc_info=True)
+                        # a response must have the verification value, and at API level 34 or later also a readable firmware version
+                        if rev_val and (rev_val >> 8) != 0x25:
+                            logger.debug("Response at {}, {} baud is not from a node (revision code 0x{:04X})".\
+                                         format(comm, baud_rates_list[baud_idx], rev_val))
+                            rev_val = None
+                        if rev_val and (rev_val & 0xFF) >= 34:
+                            node.read_firmware_version(logging.DEBUG)
+                            if not node.firmware_version_str:
+                                logger.debug("Response at {}, {} baud is not from a node (no readable firmware version)".\
+                                             format(comm, baud_rates_list[baud_idx]))
+                                rev_val = None
                         if (not rev_val) and node_serial_obj:
                             node_serial_obj.close()
                             node_serial_obj = None
@@ -541,7 +552,8 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                     ftyp_log_str = ''
                     ftim_log_str = ''
                     if api_level >= 34:  # read firmware version and build timestamp strings
-                        node.read_firmware_version(fail_log_level)
+                        if not node.firmware_version_str:
+                            node.read_firmware_version(fail_log_level)
                         if node.firmware_version_str:
                             node_version_str = node.firmware_version_str
                             fver_log_str = ", fw_version=" + node.firmware_version_str
@@ -592,7 +604,7 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                             slots_str += ' ' + str(node.multi_node_slot_index+1)
                         logger.info("Receiver modules found at slot positions: " + slots_str)
                 else:
-                    logger.log(fail_log_level, 'Unable to fetch revision code for serial node at "{0}"'.format(comm))
+                    logger.warning('Unable to fetch revision code for serial node at "{0}"'.format(comm))
             except SERIAL_PORT_ERRORS + (ValueError,) as ex:  # (includes termios.error, as when a USB device goes away while probed)
                 logger.log(fail_log_level, "Error initializing configured serial node '{}':  {}".format(comm, ex))
                 if node_serial_obj and not any(getattr(node, 'serial', None) is node_serial_obj for node in nodes):

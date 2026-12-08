@@ -358,6 +358,243 @@ class Esp32FlasherTest(unittest.TestCase):
                           '--after', 'hard_reset', 'write_flash',
                           '0x2000', 'b.bin', '0x8000', 'p.bin', '0x10000', 'f.bin'])
 
+    def test_build_esptool_args_host_uart(self):
+        package = esp32flasher.parse_package(make_zip(make_manifest()))
+        files = ['b.bin', 'p.bin', 'f.bin']
+        self.assertEqual(esp32flasher.build_esptool_args('/dev/serial0', package, files, '5.7.0', True)[:9],
+                         ['--chip', 'esp32c5', '--port', '/dev/serial0', '--before', 'no-reset',
+                          '--after', 'watchdog-reset', 'write-flash'])
+        self.assertEqual(esp32flasher.build_esptool_args('/dev/serial0', package, files, '4.8.1', True)[:9],
+                         ['--chip', 'esp32c5', '--port', '/dev/serial0', '--before', 'no_reset',
+                          '--after', 'no_reset', 'write_flash'])
+
+    def test_build_esptool_erase_args(self):
+        self.assertEqual(esp32flasher.build_esptool_erase_args('COM10', '5.7.0'),
+                         ['--chip', 'auto', '--port', 'COM10', '--before', 'default-reset',
+                          '--after', 'hard-reset', 'erase-flash'])
+        self.assertEqual(esp32flasher.build_esptool_erase_args('/dev/serial0', '4.8.1', True),
+                         ['--chip', 'auto', '--port', '/dev/serial0', '--before', 'no_reset',
+                          '--after', 'no_reset', 'erase_flash'])
+        self.assertEqual(esp32flasher.build_esptool_erase_args('/dev/serial0', '5.7.0', True),
+                         ['--chip', 'auto', '--port', '/dev/serial0', '--before', 'no-reset',
+                          '--after', 'watchdog-reset', 'erase-flash'])
+
+    def test_is_erase_src(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            def make_file(name, data):
+                path = os.path.join(tmp_dir, name)
+                with open(path, 'wb') as file_obj:
+                    file_obj.write(data)
+                return path
+            self.assertTrue(esp32flasher.is_erase_src(make_file('empty.bin', b'\x00')))
+            self.assertTrue(esp32flasher.is_erase_src(make_file('zero.BIN', b'')))
+            self.assertFalse(esp32flasher.is_erase_src(make_file('node.bin', b'\x00\x01')))
+            self.assertFalse(esp32flasher.is_erase_src(make_file('empty.zip', b'')))
+            self.assertFalse(esp32flasher.is_erase_src(os.path.join(tmp_dir, 'missing.bin')))
+            self.assertFalse(esp32flasher.is_erase_src(''))
+
+    def test_erase_flash(self):
+        with mock.patch.object(esp32flasher, 'get_esptool_version', return_value='5.7.0'), \
+                mock.patch.object(esp32flasher, 'is_host_uart_port', return_value=True), \
+                mock.patch.object(esp32flasher, 'enter_download_mode', return_value=True) as enter_mock, \
+                mock.patch.object(esp32flasher, 'restart_node') as restart_mock, \
+                mock.patch.object(esp32flasher.time, 'sleep'), \
+                mock.patch.object(esp32flasher, '_run_cmd', side_effect=[2, 0]) as run_mock:
+            self.assertTrue(esp32flasher.erase_flash('/dev/serial0', lambda t: None))
+            self.assertEqual(enter_mock.call_count, 2)
+            self.assertEqual(run_mock.call_args[0][0][-1], 'erase-flash')
+            restart_mock.assert_not_called()
+        with mock.patch.object(esp32flasher, 'get_esptool_version', return_value=None), \
+                mock.patch.object(esp32flasher, '_run_cmd') as run_mock:
+            self.assertFalse(esp32flasher.erase_flash('COM10', lambda t: None))
+            run_mock.assert_not_called()
+
+    def test_is_host_uart_port(self):
+        links = {'/dev/serial0': '/dev/ttyS0', '/dev/serial1': '/dev/ttyAMA0'}
+        with mock.patch.object(esp32flasher.sys, 'platform', 'linux'), \
+                mock.patch.object(esp32flasher.os.path, 'realpath', side_effect=lambda p: links.get(p, p)):
+            self.assertTrue(esp32flasher.is_host_uart_port('/dev/serial0'))
+            self.assertTrue(esp32flasher.is_host_uart_port('/dev/serial1'))
+            self.assertTrue(esp32flasher.is_host_uart_port('/dev/ttyAMA10'))
+            self.assertFalse(esp32flasher.is_host_uart_port('/dev/ttyACM0'))
+            self.assertFalse(esp32flasher.is_host_uart_port('/dev/ttyUSB0'))
+            self.assertFalse(esp32flasher.is_host_uart_port(''))
+        with mock.patch.object(esp32flasher.sys, 'platform', 'win32'):
+            self.assertFalse(esp32flasher.is_host_uart_port('/dev/ttyS0'))
+
+    def test_send_bootloader_command(self):
+        class FakeSerial:
+            def __init__(self, replies):
+                self.replies = replies
+                self.written = []
+                self.pending = b''
+                self.in_waiting = 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def reset_input_buffer(self):
+                pass
+            def flush(self):
+                pass
+            def write(self, data):
+                self.written.append(data)
+                self.pending += self.replies.get(data, b'')
+            def read(self, count):
+                data, self.pending = self.pending[:count], self.pending[count:]
+                return data
+        frames = b'\xa5\x5a\x01OK BOOT'  # (binary frames streamed in monitor mode)
+        fake = FakeSerial({b'PROTOCOL MONITOR\n': frames + b'OK\n',
+                           b'BOOTLOADER\n': frames + b'OK BOOTLOADER\n'})
+        serial_mod = mock.MagicMock()
+        serial_mod.Serial.return_value = fake
+        with mock.patch.dict(sys.modules, {'serial': serial_mod}):
+            self.assertTrue(esp32flasher.send_bootloader_command('/dev/serial0', lambda t: None))
+        serial_mod.Serial.assert_called_with('/dev/serial0', 921600, timeout=0.05)
+        self.assertEqual(fake.written, [b'PROTOCOL MONITOR\n', b'BOOTLOADER\n'])
+        fake = FakeSerial({b'PROTOCOL MONITOR\n': b'OK\n', b'BOOTLOADER\n': b'ERR command\n'})
+        serial_mod.Serial.return_value = fake
+        shown = []
+        with mock.patch.dict(sys.modules, {'serial': serial_mod}), \
+                mock.patch.object(esp32flasher, 'FW_TEXT_REPLY_SECS', 0.05):
+            self.assertFalse(esp32flasher.send_bootloader_command('/dev/serial0', shown.append))
+        self.assertEqual(shown, ["No reply from node firmware to 'BOOTLOADER' command"])
+
+    def test_gpio_reset(self):
+        calls = []
+        rh_gpio = mock.MagicMock(BCM=11, OUT=1, IN=0, LOW=0, HIGH=1, PUD_UP=22)
+        rh_gpio.setup.side_effect = lambda pin, mode, **kw: calls.append(('setup', pin, mode))
+        rh_gpio.output.side_effect = lambda pin, state: calls.append(('output', pin, state))
+        with mock.patch.object(esp32flasher, '_get_rh_gpio', return_value=rh_gpio), \
+                mock.patch.object(esp32flasher.time, 'sleep'):
+            self.assertTrue(esp32flasher.gpio_reset(True, lambda t: None))
+            self.assertEqual(calls, [('setup', 27, 1), ('output', 27, 0), ('setup', 17, 1), ('output', 17, 0),
+                                     ('output', 17, 1), ('setup', 17, 0), ('setup', 27, 0)])
+            calls.clear()
+            self.assertTrue(esp32flasher.gpio_reset(False, lambda t: None))
+            self.assertEqual(calls, [('setup', 17, 1), ('output', 17, 0), ('output', 17, 1), ('setup', 17, 0)])
+        with mock.patch.object(esp32flasher, '_get_rh_gpio', return_value=None):
+            self.assertFalse(esp32flasher.gpio_reset(True, lambda t: None))
+
+    def test_enter_download_mode(self):
+        with mock.patch.object(esp32flasher.time, 'sleep'):
+            with mock.patch.object(esp32flasher, 'send_bootloader_command', return_value=True), \
+                    mock.patch.object(esp32flasher, 'gpio_reset') as gpio_mock:
+                self.assertTrue(esp32flasher.enter_download_mode('/dev/serial0', lambda t: None))
+                gpio_mock.assert_not_called()
+            with mock.patch.object(esp32flasher, 'send_bootloader_command', return_value=False), \
+                    mock.patch.object(esp32flasher, 'gpio_reset', return_value=True) as gpio_mock:
+                self.assertTrue(esp32flasher.enter_download_mode('/dev/serial0', lambda t: None))
+                gpio_mock.assert_called_once_with(True, mock.ANY)
+            with mock.patch.object(esp32flasher, 'send_bootloader_command', return_value=False), \
+                    mock.patch.object(esp32flasher, 'gpio_reset', return_value=False):
+                self.assertFalse(esp32flasher.enter_download_mode('/dev/serial0', lambda t: None))
+            with mock.patch.object(esp32flasher, 'send_bootloader_command') as send_mock, \
+                    mock.patch.object(esp32flasher, 'gpio_reset', return_value=True):
+                self.assertTrue(esp32flasher.enter_download_mode('/dev/serial0', lambda t: None, False))
+                send_mock.assert_not_called()
+
+    def test_accepts_bootloader_cmd(self):
+        self.assertTrue(esp32flasher.accepts_bootloader_cmd('Widscan58 ESP32-C5'))
+        self.assertFalse(esp32flasher.accepts_bootloader_cmd('xiaoc5'))
+        self.assertFalse(esp32flasher.accepts_bootloader_cmd(None))
+
+    def test_flash_package_host_uart(self):
+        package = esp32flasher.parse_package(make_zip(make_manifest()))
+        with mock.patch.object(esp32flasher, 'get_esptool_version', return_value='5.7.0'), \
+                mock.patch.object(esp32flasher, 'is_host_uart_port', return_value=True), \
+                mock.patch.object(esp32flasher, 'port_present_fn') as present_mock, \
+                mock.patch.object(esp32flasher, 'enter_download_mode', return_value=True) as enter_mock, \
+                mock.patch.object(esp32flasher, 'restart_node', return_value=True) as restart_mock, \
+                mock.patch.object(esp32flasher.time, 'sleep'), \
+                mock.patch.object(esp32flasher, '_run_cmd', side_effect=[2, 0]) as run_mock:
+            self.assertTrue(esp32flasher.flash_package('/dev/serial0', package, lambda t: None))
+            self.assertEqual(enter_mock.call_count, 2)  # (before each attempt)
+            self.assertEqual([c[0][2] for c in enter_mock.call_args_list], [False, False])
+            self.assertEqual(run_mock.call_count, 2)
+            present_mock.assert_not_called()
+            restart_mock.assert_called_once_with('/dev/serial0', '5.7.0', mock.ANY)
+            # firmware bootloader command before the first attempt only
+            enter_mock.reset_mock()
+            run_mock.side_effect = [2, 2, 0]
+            self.assertTrue(esp32flasher.flash_package('/dev/serial0', package, lambda t: None, True))
+            self.assertEqual([c[0][2] for c in enter_mock.call_args_list], [True, False, False])
+        with mock.patch.object(esp32flasher, 'get_esptool_version', return_value='5.7.0'), \
+                mock.patch.object(esp32flasher, 'is_host_uart_port', return_value=False), \
+                mock.patch.object(esp32flasher, 'port_present_fn', return_value=True), \
+                mock.patch.object(esp32flasher, 'restart_node') as restart_mock, \
+                mock.patch.object(esp32flasher, '_run_cmd', return_value=0):
+            self.assertTrue(esp32flasher.flash_package('/dev/ttyACM0', package, lambda t: None))
+            restart_mock.assert_not_called()
+
+    def test_has_esp32_rom_output(self):
+        class FakeSerial:
+            def __init__(self, data):
+                self.pending = data
+                self.in_waiting = 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def reset_input_buffer(self):
+                pass
+            def read(self, count):
+                data, self.pending = self.pending[:count], self.pending[count:]
+                return data
+        rom_text = b'invalid header: 0xffffffff\r\nESP-ROM:esp32c5-eco2-20250121\r\nBuild:Jan 21 2025\r\n'
+        serial_mod = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {'serial': serial_mod}):
+            serial_mod.Serial.return_value = FakeSerial(rom_text)
+            self.assertTrue(esp32flasher.has_esp32_rom_output('/dev/serial0', 1.0))
+            serial_mod.Serial.assert_called_with('/dev/serial0', 115200, timeout=0.05)
+            serial_mod.Serial.return_value = FakeSerial(b'\x80\x00' * 20)
+            self.assertFalse(esp32flasher.has_esp32_rom_output('/dev/serial0', 0.05))
+            serial_mod.Serial.side_effect = OSError('port busy')
+            self.assertFalse(esp32flasher.has_esp32_rom_output('/dev/serial0', 0.05))
+
+    def test_restart_node(self):
+        for esptool_ver, answers, gpio_count, last_msg in (
+                ('5.7.0', True, 0, 'Node firmware is running'),
+                ('4.8.1', True, 1, 'Node firmware is running'),
+                ('4.8.1', False, 1, 'Node firmware is not answering; press the reset button on the module ' \
+                                    'or power-cycle the timer')):
+            shown = []
+            with mock.patch.object(esp32flasher, 'gpio_reset', return_value=True) as gpio_mock, \
+                    mock.patch.object(esp32flasher, 'node_firmware_answers', return_value=answers):
+                self.assertEqual(esp32flasher.restart_node('/dev/serial0', esptool_ver, shown.append), answers)
+            self.assertEqual(gpio_mock.call_count, gpio_count)
+            self.assertEqual(shown[-1], last_msg)
+
+    def test_node_firmware_answers(self):
+        class FakeSerial:
+            def __init__(self, reply_after):
+                self.reply_after = reply_after
+                self.writes = 0
+                self.pending = b''
+                self.in_waiting = 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def flush(self):
+                pass
+            def write(self, data):
+                self.writes += 1
+                if self.writes > self.reply_after:
+                    self.pending += b'PROTOCOL RH\n'
+            def read(self, count):
+                data, self.pending = self.pending[:count], self.pending[count:]
+                return data
+        serial_mod = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {'serial': serial_mod}), \
+                mock.patch.object(esp32flasher, 'FW_START_QUERY_SECS', 0.01):
+            serial_mod.Serial.return_value = FakeSerial(2)  # (answers after starting)
+            self.assertTrue(esp32flasher.node_firmware_answers('/dev/serial0', 1.0))
+            serial_mod.Serial.return_value = FakeSerial(1000)
+            self.assertFalse(esp32flasher.node_firmware_answers('/dev/serial0', 0.05))
+            serial_mod.Serial.side_effect = OSError('port busy')
+            self.assertFalse(esp32flasher.node_firmware_answers('/dev/serial0', 0.05))
+
     def test_run_cmd_output(self):
         lines = []
         ret_val = esp32flasher._run_cmd(  #pylint: disable=protected-access

@@ -3291,9 +3291,8 @@ def on_set_config(data):
 def on_setup_esp32_fwupd_port(data):
     '''Adds the given ESP32 serial port to the configuration and selects it for node firmware update;
        returns (via ack callback) a dict with 'ok' (True if done)'''
-    import util.SerialPortInfo as SerialPortInfo
     port = data.get('port') if data else None
-    if not port or not SerialPortInfo.is_espressif_usb_port(port, ESP32_PORT_WAIT_SECS):
+    if not port or not isEsp32ModulePort(port):
         logger.info("Serial port '{}' not set up for ESP32 firmware update, as no ESP32 module found there".format(port))
         return {'ok': False}
     denied_msg = getPortAccessDeniedMsg(port)
@@ -3315,6 +3314,27 @@ def on_setup_esp32_fwupd_port(data):
     setFwupdSelection(port, FWUPD_TYPE_ESP32)
     logger.info("Serial port '{}' added and selected for ESP32 node firmware update".format(port))
     return {'ok': True}
+
+# returns True if an ESP32 module is assumed on the given serial port: an on-board UART (such as /dev/serial0)
+#  on a Raspberry Pi that is not an S32_BPill board (detect pin not pulled low)
+def isEsp32AssumedPort(port):
+    return esp32flasher.is_host_uart_port(port) and RHUtils.is_sys_raspberry_pi() and \
+           not RHUtils.is_S32_BPill_board()
+
+# returns True if an ESP32 module (without timer firmware) is found or assumed on the given serial port: an Espressif
+#  native USB port, or an on-board UART (such as /dev/serial0) on a Raspberry Pi that is not an S32_BPill board or
+#  with ESP32 boot-ROM output
+def isEsp32ModulePort(port):
+    import util.SerialPortInfo as SerialPortInfo
+    if isEsp32AssumedPort(port):
+        return True
+    if esp32flasher.is_host_uart_port(port):
+        return esp32flasher.has_esp32_rom_output(port)
+    return SerialPortInfo.is_espressif_usb_port(port, ESP32_PORT_WAIT_SECS)
+
+# returns the message on putting an ESP32 module without timer firmware on an on-board UART into download mode
+def esp32BootButtonMsgStr():
+    return __("Before clicking 'Update', hold the module's BOOT button while pressing its reset button, then release BOOT.")
 
 # returns a message for a serial port that the server process lacks permission to open (None if not so)
 def getPortAccessDeniedMsg(port):
@@ -3386,7 +3406,7 @@ def on_select_fwupd_port(data):
     if typeStr:
         versionStr = found_node.firmware_version_str
         proctypeStr = found_node.firmware_proctype_str
-    elif (not found_node) and SerialPortInfo.is_espressif_usb_port(port, ESP32_PORT_WAIT_SECS):
+    elif (not found_node) and isEsp32ModulePort(port):
         typeStr = FWUPD_TYPE_ESP32  # ESP32 module without timer firmware
         versionStr = proctypeStr = None
     else:
@@ -3878,6 +3898,8 @@ def check_esp32fw_package(fileStr):
         infoStr += __("Current firmware version: ") + curVerStr + ((" (" + curTypStr + ")") if curTypStr else "")
     else:
         infoStr += __("Current firmware version: ") + __("(unknown)")
+        if esp32flasher.is_host_uart_port(getFwupdPortStr()):  # (no firmware to answer the bootloader command)
+            infoStr += "<br><br><b>{}</b>: ".format(__("Note")) + esp32BootButtonMsgStr()
     if curTypStr and not esp32flasher.is_esp32_proctype(curTypStr):
         infoStr += "<br><br><b>{}</b>: ".format(__("Warning")) + \
                    __("Firmware package chip type ({}) does not match current processor type ({})").\
@@ -3928,7 +3950,7 @@ def do_esp32fw_update(srcStr, installFlag):
         configureFwupdPortIfNone(portStr)
         RaceContext.interface.close_fwupd_serial_port()
         restartFlag = True
-        successFlag = esp32flasher.flash_package(portStr, package, doEspLog)
+        successFlag = esp32flasher.flash_package(portStr, package, doEspLog, isFwupdBootloaderCmdNode())
     except RuntimeError as ex:
         doEspLog("Error: " + str(ex))
     except Exception as ex:
@@ -3937,6 +3959,84 @@ def do_esp32fw_update(srcStr, installFlag):
     msgStr = "Node update " + ("succeeded" if successFlag else "failed")
     logger.info(msgStr)
     msgStr = __("Node update") + " " + (__("succeeded") if successFlag else __("failed"))
+    SOCKET_IO.emit('upd_messages_append', ("\n" + msgStr))
+    gevent.sleep(0.2)
+    if restartFlag:
+        RaceContext.serverstate.set_restart_required(1.0)
+    SOCKET_IO.emit('upd_messages_finish', {'restart': restartFlag})  # show 'Close and Restart' or 'Close' button
+
+# returns True if the node board selected for firmware update is an ESP32 module
+def isFwupdBoardEsp32():
+    fwupdSelection = getFwupdSelection()
+    if fwupdSelection and fwupdSelection['type'] == FWUPD_TYPE_ESP32:
+        return True
+    _curVerStr, curTypStr = getFwupdCurrentVersionType(RaceContext.interface.get_rh_interface())
+    return getFwupdTypeForProctype(curTypStr) == FWUPD_TYPE_ESP32
+
+# returns True if the node selected for firmware update runs firmware that accepts the bootloader text command
+def isFwupdBootloaderCmdNode():
+    _curVerStr, curTypStr = getFwupdCurrentVersionType(RaceContext.interface.get_rh_interface())
+    return esp32flasher.accepts_bootloader_cmd(curTypStr)
+
+# returns True if the given source selects an erase of the flash memory of the ESP32 node selected for update
+def isEsp32EraseSrc(srcStr):
+    return isFwupdBoardEsp32() and esp32flasher.is_erase_src(srcStr)
+
+# show info about erasing the flash memory of the ESP32 node on the update-nodes page
+def check_esp32_erase():
+    portStr = getFwupdPortStr()
+    if not portStr:
+        SOCKET_IO.emit('upd_set_info_text', __("No serial port is selected for the update; use 'Select Port' to select one"))
+        return
+    infoStr = "<b>{}</b>: ".format(__("Warning")) + \
+              __("Clicking 'Update' will erase all of the flash memory (firmware and settings) of the ESP32 module on port {}").\
+              format(portStr)
+    esptoolNeededFlag = esp32flasher.esptool_needs_install()
+    if esptoolNeededFlag:
+        infoStr += "<br><br>" + __("The 'esptool' package is needed and will be installed when 'Update' is clicked (requires internet access)")
+    SOCKET_IO.emit('upd_set_info_text', infoStr)
+    SOCKET_IO.emit('upd_set_esptool_needed', esptoolNeededFlag)
+    SOCKET_IO.emit('upd_enable_update_button')
+
+# erase the flash memory of the ESP32 node via esptool, installing esptool if needed and allowed
+def do_esp32_erase(installFlag):
+    portStr = getFwupdPortStr()
+    msgStr = __("Performing ESP32 node flash erase, port='{}'").format(portStr)
+    logger.info(msgStr)
+    SOCKET_IO.emit('upd_messages_init', (msgStr + "\n"))
+    espLogger = logging.getLogger("esp32flasher")
+    def doEspLog(msgStr):  # send message to update-messages window and log file
+        SOCKET_IO.emit('upd_messages_append', msgStr)
+        gevent.idle()  # do thread yield to allow display updates
+        espLogger.info(msgStr)
+        gevent.idle()  # do thread yield to allow display updates
+        log.wait_for_queue_empty()
+    successFlag = False
+    restartFlag = False
+    try:
+        if not portStr:
+            raise RuntimeError("No serial port available for node flash erase")
+        if esp32flasher.esptool_needs_install():
+            if not installFlag:
+                raise RuntimeError("The 'esptool' package is not installed")
+            if not esp32flasher.install_esptool(doEspLog):
+                raise RuntimeError("Unable to install the 'esptool' package")
+        deniedMsg = getPortAccessDeniedMsg(portStr)
+        if deniedMsg:
+            raise RuntimeError(deniedMsg)
+        stop_background_threads()
+        gevent.sleep(0.1)
+        RaceContext.interface.close_fwupd_serial_port()
+        restartFlag = True
+        successFlag = esp32flasher.erase_flash(portStr, doEspLog, isFwupdBootloaderCmdNode())
+    except RuntimeError as ex:
+        doEspLog("Error: " + str(ex))
+    except Exception as ex:
+        logger.exception("Error in 'do_esp32_erase()'")
+        doEspLog("Error: " + str(ex))
+    msgStr = "Node flash erase " + ("succeeded" if successFlag else "failed")
+    logger.info(msgStr)
+    msgStr = __("Node flash erase") + " " + (__("succeeded") if successFlag else __("failed"))
     SOCKET_IO.emit('upd_messages_append', ("\n" + msgStr))
     gevent.sleep(0.2)
     if restartFlag:
@@ -3953,6 +4053,9 @@ def check_bpillfw_file(data):
         return
     if esp32flasher.is_fw_package_src(fileStr):
         check_esp32fw_package(fileStr)
+        return
+    if isEsp32EraseSrc(fileStr):
+        check_esp32_erase()
         return
     logger.debug("Checking node firmware file: " + fileStr)
     dataStr = None
@@ -4034,6 +4137,9 @@ def do_bpillfw_update(data):
         return
     if esp32flasher.is_fw_package_src(srcStr):
         do_esp32fw_update(srcStr, data.get('install_esptool', False))
+        return
+    if isEsp32EraseSrc(srcStr):
+        do_esp32_erase(data.get('install_esptool', False))
         return
     portStr = RaceContext.interface.get_fwupd_serial_name()
     if portStr and not getFwupdPortStr():  # update port is set but not present
@@ -4617,10 +4723,9 @@ def _do_init_rh_interface():
                         logger.info("If a node board is connected, its processor may need to be flash-updated")
                         # enter serial port name so it's available for node firmware update
                         if getattr(RaceContext.interface, "set_mock_fwupd_serial_obj"):
-                            import util.SerialPortInfo as SerialPortInfo
                             serial_ports = RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')
                             denied_msgs = [msg for msg in (getPortAccessDeniedMsg(port) for port in serial_ports) if msg]
-                            esp32_ports = [port for port in serial_ports if SerialPortInfo.is_espressif_usb_port(port, ESP32_PORT_WAIT_SECS)]
+                            esp32_ports = [port for port in serial_ports if isEsp32ModulePort(port)]
                             if denied_msgs:  # configured port that the server process lacks permission to open
                                 logger.warning(denied_msgs[0])
                                 RaceContext.rhui.set_ui_message('stm32', \
@@ -4629,11 +4734,14 @@ def _do_init_rh_interface():
                             elif esp32_ports:  # ESP32 module (without timer firmware) on configured port
                                 RaceContext.interface.set_mock_fwupd_serial_obj(esp32_ports[0])
                                 setFwupdSelection(esp32_ports[0], FWUPD_TYPE_ESP32)
-                                logger.info("ESP32 module found on serial port '{}'; it may need to be flash-updated".\
-                                            format(esp32_ports[0]))
+                                assumedFlag = isEsp32AssumedPort(esp32_ports[0])
+                                logger.info("ESP32 module {} on serial port '{}'; it may need to be flash-updated".\
+                                            format(("assumed (not an S32_BPill board)" if assumedFlag else "found"), \
+                                                   esp32_ports[0]))
                                 RaceContext.rhui.set_ui_message('stm32', \
                                                __("Server is unable to communicate with node processor") + ". " + \
-                                               __("An ESP32 module was detected; you may") + \
+                                               (__("If an ESP32 module is connected, you may") if assumedFlag else \
+                                                __("An ESP32 module was detected; you may")) + \
                                                " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
                                                __("it with timer firmware."), \
                                                header='Warning', subclass='no-comms')
@@ -4645,6 +4753,12 @@ def _do_init_rh_interface():
                                                " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
                                                __("its processor."), \
                                                header='Warning', subclass='no-comms')
+                    else:  # nodes found; log configured ports where none were found
+                        rhInterfaceObj = RaceContext.interface.get_rh_interface()
+                        nodePortNames = rhInterfaceObj.get_serial_port_names() if rhInterfaceObj else set()
+                        for portStr in RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS'):
+                            if portStr not in nodePortNames:
+                                logger.error("No serial node found at configured port '{}'".format(portStr))
                 else:
                     logger.info("Unable to initialize specified serial node(s): {0}".format(
                         RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')))
@@ -4842,7 +4956,7 @@ def apply_serial_ports_change(old_ports, new_ports):
             denied_msgs[port] = msg
     # failed ports on ESP32 modules (without timer firmware) can be set up for firmware update
     esp32_ports = [port for port in failed_ports if port not in denied_msgs and \
-                   SerialPortInfo.is_espressif_usb_port(port, ESP32_PORT_WAIT_SECS)]
+                   isEsp32ModulePort(port)]
     return {'restart': False, 'attempted': added_ports + dup_ports, 'failed': failed_ports + dup_ports,
             'esp32_ports': esp32_ports, 'denied_ports': list(denied_msgs.keys()),
             'denied_msgs': list(denied_msgs.values())}
