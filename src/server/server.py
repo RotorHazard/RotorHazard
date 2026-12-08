@@ -3330,6 +3330,9 @@ def on_select_fwupd_port(data):
     rh_interface = RaceContext.interface.get_rh_interface()
     if not port or not rh_interface:
         return {'ok': False}
+    if SerialPortInfo.is_url_port(port):
+        logger.info("Network node port '{}' not selected for node firmware update (not supported)".format(port))
+        return {'ok': False, 'message': __('Flashing of network nodes is not supported.')}
     port_key = SerialPortInfo._norm_key(port)
     # port already open for nodes: use the node there
     open_nodes = list(rh_interface.nodes)

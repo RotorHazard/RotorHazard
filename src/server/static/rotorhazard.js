@@ -1731,12 +1731,35 @@ function confirm_esp32_flash_update(port) {
 }
 
 // shows a popup listing the serial ports, with a button (labeled 'button_text') for each port not excluded
-//  by 'skip_fn(port)' (which returns the text to show instead, or null); 'select_fn(port)' is called on click
+//  by 'skip_fn(port)' (which returns the text to show instead, or null), and an entry field for a port address
+//  with the same button; 'select_fn(port)' is called on click
 function show_serial_port_list_popup(title, button_text, skip_fn, select_fn) {
 	var popup_el = $('<div class="priority-message-interrupt popup serial-port-list-popup">');
 	popup_el.append($('<h2>').text(title));
 	var content_el = $('<div class="popup-content">').appendTo(popup_el);
 	var list_el = $('<div>').appendTo(content_el);
+	// last row of the port table, kept over list refreshes
+	var entry_row = $('<tr class="serial-port-entry">');
+	var entry_input = $('<input type="text" autocomplete="off" spellcheck="false">')
+		.attr('placeholder', __('New port'))
+		.attr('aria-label', __('New port'))
+		.appendTo($('<td colspan="2">').appendTo(entry_row));
+	var entry_btn = $('<button type="button">').text(button_text)
+		.appendTo($('<td>').appendTo(entry_row));
+	function select_entry() {
+		var port = entry_input.val().trim();
+		if (port) {
+			$.magnificPopup.close();
+			select_fn(port);
+		}
+		return false;
+	}
+	entry_btn.on('click', select_entry);
+	entry_input.on('keydown', function (e) {
+		if (e.key == 'Enter') {
+			return select_entry();
+		}
+	});
 	var buttons_el = $('<p>').appendTo(content_el);
 	var refresh_btn = $('<button type="button">').text(__('Refresh')).on('click', function () {
 		load_list();
@@ -1755,15 +1778,18 @@ function show_serial_port_list_popup(title, button_text, skip_fn, select_fn) {
 	// requests the serial ports and shows them in the list
 	function load_list() {
 		refresh_btn.prop('disabled', true);
+		entry_row.detach();
 		list_el.empty().append($('<p>').text(__('Loading...')));
 		socket.emit('list_serial_ports', {}, function (msg) {
 			refresh_btn.prop('disabled', false);
 			list_el.empty();
+			var table = $('<table class="serial-port-list-table">');
 			if (!msg || !msg.ports || !msg.ports.length) {
 				list_el.append($('<p>').text(msg ? __('No serial ports found') : __('Unable to list serial ports')));
+				table.append(entry_row);
+				$('<div class="table-wrap">').append(table).appendTo(list_el);
 				return;
 			}
-			var table = $('<table class="serial-port-list-table">');
 			$('<tr>')
 				.append($('<th>').text(__('Port')))
 				.append($('<th>').text(__('Description')))
@@ -1793,6 +1819,7 @@ function show_serial_port_list_popup(title, button_text, skip_fn, select_fn) {
 						.appendTo(action_cell);
 				}
 			});
+			table.append(entry_row);
 			$('<div class="table-wrap">').append(table).appendTo(list_el);
 		});
 	}

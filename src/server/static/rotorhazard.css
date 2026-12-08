@@ -655,6 +655,11 @@ dialog > button {
 	white-space: nowrap;
 }
 
+.serial-port-list-popup .serial-port-entry input {
+	width: 100%;
+	box-sizing: border-box;
+}
+
 /* notice popups for serial ports (long port names are wrapped) */
 .serial-port-notice .popup-content p {
 	overflow-wrap: anywhere;
