@@ -478,10 +478,12 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                 esp32_usb_flag = (not s32_port_flag) and (not url_flag) and is_espressif_usb_port(comm)
                 if esp32_usb_flag:
                     baud_rates_list = baud_rates_list[:1]
+                elif not no_chill_flag:
+                    baud_rates_list = baud_rates_list * 2  # alternates baud rates, two attempts per pass
                 rev_val = None
                 baud_idx = 0
                 while (not rev_val) and baud_idx < len(baud_rates_list):
-                    attempt_delay_secs = 0.25 if (url_flag or esp32_usb_flag) else 0.0625  # (0.25 gives two attempts)
+                    attempt_delay_secs = 0.0625 if (s32_port_flag and not url_flag) else 0.25  # (0.25 gives two attempts)
                     # if opening port fails then do retries; with exponential delay, but less than 1 second
                     while (not rev_val) and attempt_delay_secs < 0.9:
                         attempt_delay_secs *= 2
