@@ -15,6 +15,12 @@ from RHInterface import READ_REVISION_CODE, READ_MULTINODE_COUNT, MAX_RETRY_COUN
                         READ_FW_VERSION, READ_FW_BUILDDATE, READ_FW_BUILDTIME, FW_TEXT_BLOCK_SIZE, \
                         JUMP_TO_BOOTLOADER, READ_FW_PROCTYPE, SEND_STATUS_MESSAGE
 
+try:
+    from util.SerialPortInfo import is_espressif_usb_port
+except ImportError:
+    def is_espressif_usb_port(port):
+        return False
+
 BOOTLOADER_CHILL_TIME = 2 # Delay for USB to switch from bootloader to serial mode
 SERIAL_BAUD_RATES = [921600, 115200]
 SYS_DEV_DIR_PATH = "/dev/"
@@ -22,6 +28,8 @@ DEF_S32BPILL_SERIAL_PORTS = ["ttyAMA0", "serial0"]
 REOPEN_INTERVAL_SECS = 2.0  # time between attempts to reopen a serial port lost due to an I/O error
 REOPEN_S32_DELAY_SECS = 0.25  # delay after reopening an S32_BPill port before communicating with the node
 SERIAL_WRITE_TIMEOUT_SECS = 1.0  # limit for a blocked write while probing for a node (e.g. Bluetooth serial port with no remote device)
+TEXT_COMMAND_TIMEOUT_SECS = 1.0  # limit for the reply to a text command sent to a node module
+TEXT_REPLY_MAX_BYTES = 8192  # limit for the length of a text-command reply
 try:
     import termios
     SERIAL_PORT_ERRORS = (IOError, termios.error)  # termios.error: tcflush on a vanished device (Linux)
@@ -314,6 +322,27 @@ class SerialNode(Node):
                         self.handle_port_error(interface, err)
             return success
 
+    def send_text_command(self, interface, line_str, timeout_secs=TEXT_COMMAND_TIMEOUT_SECS):
+        '''Sends a text command line (as accepted between binary commands by node modules such as Widscan58)
+           and returns the reply line (without its line ending), or None if no reply was received'''
+        with node_io_rlock_obj:  # only allow one greenlet at a time
+            if not self.port_available(interface):
+                return None
+            try:
+                self.serial.flushInput()
+                self.serial.write((line_str + '\n').encode('ascii'))
+                reply_data = bytearray()
+                deadline = monotonic() + timeout_secs
+                while monotonic() < deadline and len(reply_data) < TEXT_REPLY_MAX_BYTES:
+                    reply_data.extend(self.serial.read(max(self.serial.in_waiting, 1)))
+                    end_pos = reply_data.find(b'\n')
+                    if end_pos >= 0:
+                        return reply_data[:end_pos].decode('utf-8', 'replace').rstrip('\r')
+                self.node_log(interface, "No reply to text command '{}' on port {}".format(line_str, self.serial.port))
+            except SERIAL_PORT_ERRORS as err:
+                self.node_log(interface, "Error sending text command '{}' on port {}: {}".format(line_str, self.serial.port, err))
+            return None
+
     def check_set_multi_node_index(self, interface):
         # check if need to set different node index on multi-node processor and set if needed
         if self.multi_node_index == self.multi_curnode_index_holder[0]:
@@ -445,10 +474,16 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                     baud_rates_list = SERIAL_BAUD_RATES[-1:]
                 else:
                     baud_rates_list = SERIAL_BAUD_RATES if s32_port_flag else SERIAL_BAUD_RATES[::-1]
+                # native USB port of ESP32 ignores baud rate; try twice, so an ESP32 without timer firmware fails quickly
+                esp32_usb_flag = (not s32_port_flag) and (not url_flag) and is_espressif_usb_port(comm)
+                if esp32_usb_flag:
+                    baud_rates_list = baud_rates_list[:1]
+                elif not no_chill_flag:
+                    baud_rates_list = baud_rates_list * 2  # alternates baud rates, two attempts per pass
                 rev_val = None
                 baud_idx = 0
                 while (not rev_val) and baud_idx < len(baud_rates_list):
-                    attempt_delay_secs = 0.25 if url_flag else 0.0625  # (2 attempts for a network node)
+                    attempt_delay_secs = 0.0625 if (s32_port_flag and not url_flag) else 0.25  # (0.25 gives two attempts)
                     # if opening port fails then do retries; with exponential delay, but less than 1 second
                     while (not rev_val) and attempt_delay_secs < 0.9:
                         attempt_delay_secs *= 2
@@ -491,6 +526,17 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                         except Exception:
                             multi_count = 1
                             logger.log(fail_log_level, 'Error fetching READ_MULTINODE_COUNT for serial node', exc_info=True)
+                        # a response must have the verification value, and at API level 34 or later also a readable firmware version
+                        if rev_val and (rev_val >> 8) != 0x25:
+                            logger.debug("Response at {}, {} baud is not from a node (revision code 0x{:04X})".\
+                                         format(comm, baud_rates_list[baud_idx], rev_val))
+                            rev_val = None
+                        if rev_val and (rev_val & 0xFF) >= 34:
+                            node.read_firmware_version(logging.DEBUG)
+                            if not node.firmware_version_str:
+                                logger.debug("Response at {}, {} baud is not from a node (no readable firmware version)".\
+                                             format(comm, baud_rates_list[baud_idx]))
+                                rev_val = None
                         if (not rev_val) and node_serial_obj:
                             node_serial_obj.close()
                             node_serial_obj = None
@@ -506,7 +552,8 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                     ftyp_log_str = ''
                     ftim_log_str = ''
                     if api_level >= 34:  # read firmware version and build timestamp strings
-                        node.read_firmware_version(fail_log_level)
+                        if not node.firmware_version_str:
+                            node.read_firmware_version(fail_log_level)
                         if node.firmware_version_str:
                             node_version_str = node.firmware_version_str
                             fver_log_str = ", fw_version=" + node.firmware_version_str
@@ -557,7 +604,13 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                             slots_str += ' ' + str(node.multi_node_slot_index+1)
                         logger.info("Receiver modules found at slot positions: " + slots_str)
                 else:
-                    logger.log(fail_log_level, 'Unable to fetch revision code for serial node at "{0}"'.format(comm))
-            except (IOError, ValueError) as ex:
+                    logger.warning('Unable to fetch revision code for serial node at "{0}"'.format(comm))
+            except SERIAL_PORT_ERRORS + (ValueError,) as ex:  # (includes termios.error, as when a USB device goes away while probed)
                 logger.log(fail_log_level, "Error initializing configured serial node '{}':  {}".format(comm, ex))
+                if node_serial_obj and not any(getattr(node, 'serial', None) is node_serial_obj for node in nodes):
+                    try:
+                        node_serial_obj.close()
+                    except Exception:
+                        pass
+                    node_serial_obj = None
     return nodes

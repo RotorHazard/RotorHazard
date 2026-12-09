@@ -6,7 +6,8 @@
 <script type="text/javascript" charset="utf-8">
 	var data_dependencies = [
 		'all_languages',
-		'language',
+		'language',{% if nodeModules %}
+		'race_status',{% endif %}
 		{
 			'type': 'config',
 			'value': {
@@ -236,33 +237,8 @@
 		function save_serial_ports(values) {
 			// the server refreshes the page if nodes are added or removed; mark the URL so the section is shown again
 			history.replaceState(null, '', window.location.pathname + window.location.search + '#serial-port-setup');
-			var data = {
-				section: 'GENERAL',
-				key: 'SERIAL_PORTS',
-				value: values
-			};
 			var added = values.filter(function (port) { return serial_ports_current.indexOf(port) == -1; });
-			if (added.length) {
-				serial_port_connecting_msg = show_serial_port_popup(
-					__('Connecting to serial port {0}...').replace('{0}', added.join(', ')));
-			}
-			socket.emit('set_config', data, function (result) {
-				if (result && result.rejected == 'race') {
-					close_serial_port_popup();
-					show_serial_port_popup(__('Serial ports cannot be added or removed while a race is running or not yet saved. Save or discard the race first, then try again.'));
-				} else if (added.length) {
-					close_serial_port_popup();
-					var messages = [];
-					if (result && result.failed && result.failed.length) {
-						messages.push(__('Unable to connect to a node on serial port {0}; the port was not added.').replace('{0}', result.failed.join(', ')));
-					}
-					if (result && result.restart_ports && result.restart_ports.length) {
-						messages.push(__('Serial port {0} was added, but the server must be restarted to finish setting it up.').replace('{0}', result.restart_ports.join(', ')));
-					}
-					if (messages.length) {
-						show_serial_port_popup(messages.join(' '));
-					}
-				}
+			save_serial_ports_config(values, added, function (result) {
 				if ($('#serial-port-list-result table').length) {
 					serial_port_relist_pending = true;  // list again now that the outcome is saved
 				}
@@ -319,34 +295,6 @@
 					}
 				}]
 			});
-		}
-
-		// popups shown while connecting to an added serial port and for the result, via the shared alert queue
-		var serial_port_connecting_msg = null;
-
-		function show_serial_port_popup(text) {
-			var msg = $('<div>').text(text).html();
-			push_message(msg, true);
-			return msg;
-		}
-
-		function close_serial_port_popup() {
-			// removes the connecting popup: closes it if shown, drops it if still queued, nothing if already closed
-			var msg = serial_port_connecting_msg;
-			serial_port_connecting_msg = null;
-			var idx = (msg === null) ? -1 : interrupt_message_queue.indexOf(msg);
-			if (idx == 0) {
-				if ($.magnificPopup.instance.isOpen) {
-					$.magnificPopup.close();
-				} else {
-					interrupt_message_queue.shift();
-					if (interrupt_message_queue.length) {
-						get_interrupt_message();
-					}
-				}
-			} else if (idx > 0) {
-				interrupt_message_queue.splice(idx, 1);
-			}
 		}
 
 		var serial_port_relist_pending = false;
@@ -623,6 +571,214 @@
 		</div>
 	</div>
 </div>
+
+{% if nodeModules %}
+<div class="panel collapsing" id="node-modules">
+	<div class="panel-header">
+		<h2>{{ __('Node Modules') }}</h2>
+	</div>
+	<div class="panel-content">
+		{% for module in nodeModules %}
+		<div class="node-module" data-port="{{ module.port }}">
+			<h3>{{ module.type }}: {{ module.port }} ({{ __('Seats') }} {{ module.seats }})</h3>
+			<div class="node-module-content">{{ __('Loading...') }}</div>
+		</div>
+		{% endfor %}
+	</div>
+</div>
+<script type="text/javascript" charset="utf-8">
+	$(document).ready(function () {
+		var node_modules_loaded = false;
+		var node_modules_race_ready = true;  // false while a race is running or not yet saved (no changes allowed)
+
+		// shows the given message (or clears it) in the given module's message area
+		function show_node_module_message(module_el, msg, error_flag) {
+			module_el.find('.node-module-message').text(msg || '').toggleClass('error', !!error_flag);
+		}
+
+		// builds the info list and settings form of the given module from the data read from it
+		function render_node_module(module_el, data) {
+			var content_el = module_el.find('.node-module-content').empty();
+			var info_el = $('<ul class="node-module-info">').appendTo(content_el);
+			$.each(data.info, function (idx, item) {
+				if (item[1] !== null && item[1] !== undefined && item[1] !== '') {
+					info_el.append($('<li>').append($('<strong>').text(item[0] + ': ')).append(document.createTextNode(item[1])));
+				}
+			});
+			var form_el = $('<ol class="form">').appendTo(content_el);
+			$.each(data.settings_spec, function (idx, spec) {
+				var field_id = 'node-module-' + idx + '-' + module_el.index() + '-' + spec.key;
+				var li_el = $('<li>').appendTo(form_el);
+				var label_el = $('<div class="label-block">').appendTo(li_el);
+				label_el.append($('<label>').attr('for', field_id).text(spec.label));
+				if (spec.desc) {
+					label_el.append($('<div class="desc">').text(spec.desc));
+				}
+				var input_el;
+				if (spec.type == 'select') {
+					input_el = $('<select>');
+					$.each(spec.options, function (oidx, opt) {
+						input_el.append($('<option>').val(opt[0]).text(opt[1]));
+					});
+				} else {
+					input_el = $('<input type="number">').attr({min: spec.min, max: spec.max, step: 1});
+				}
+				input_el.attr('id', field_id).addClass('node-module-field').data('key', spec.key);
+				input_el.val(data.settings[spec.key]);
+				li_el.append(input_el);
+			});
+			if (data.settings_spec.length) {
+				content_el.append($('<p>').text(__('Changes are sent to the module at once; use \'Save to Module\' to keep the settings after the module restarts. Note: A change to \'RX Gain\' or \'Level Reported\' moves the seat levels, so EnterAt and ExitAt values for nodes may need adjustments afterward.')));
+				var buttons_el = $('<p>').appendTo(content_el);
+				buttons_el.append($('<button type="button" class="node-module-read">').text(__('Read from Module')));
+				buttons_el.append(' ');
+				buttons_el.append($('<button type="button" class="node-module-save">').text(__('Save to Module')));
+				content_el.append($('<p class="node-module-race-note">').text(
+					__('Module settings cannot be changed while a race is running or not yet saved.')));
+			} else {  // (module with info only)
+				form_el.remove();
+			}
+			content_el.append($('<p class="node-module-message">'));
+			update_node_module_fields(module_el);
+		}
+
+		// enables the settings fields and 'Save to Module' only while no race is active, and the RX gain field
+		//  only for manual gain
+		function update_node_module_fields(module_el) {
+			var fields_el = module_el.find('.node-module-field');
+			fields_el.prop('disabled', !node_modules_race_ready);
+			var mode_el = fields_el.filter(function () { return $(this).data('key') == 'gain_mode'; });
+			if (mode_el.length > 0 && mode_el.val() == 'HARDWARE') {
+				fields_el.filter(function () { return $(this).data('key') == 'gain'; }).prop('disabled', true);
+			}
+			module_el.find('.node-module-save').prop('disabled', !node_modules_race_ready);
+			module_el.find('.node-module-race-note').toggle(!node_modules_race_ready);
+		}
+
+		// updates all modules' fields for a race starting or ending
+		socket.on('race_status', function (msg) {
+			var ready_flag = (msg.race_status == 0);  // (RaceStatus.READY)
+			if (ready_flag != node_modules_race_ready) {
+				node_modules_race_ready = ready_flag;
+				$('#node-modules .node-module').each(function () {
+					update_node_module_fields($(this));
+				});
+			}
+		});
+
+		// reads the info and settings of the given module, then shows the given message (if any)
+		function read_node_module(module_el, done_msg, error_flag) {
+			module_el.find('button').prop('disabled', true);
+			socket.emit('get_node_module', {port: module_el.data('port')}, function (result) {
+				if (result && result.ok) {
+					if (typeof result.race_ready == 'boolean') {
+						node_modules_race_ready = result.race_ready;
+					}
+					render_node_module(module_el, result);
+					show_node_module_message(module_el, done_msg, error_flag);
+				} else {
+					var content_el = module_el.find('.node-module-content').empty();
+					content_el.append($('<p class="node-module-message error">').text(
+						__('Unable to read from module') + ((result && result.error) ? ': ' + result.error : '')));
+					content_el.append($('<p>').append($('<button type="button" class="node-module-read">').text(__('Read from Module'))));
+				}
+			});
+		}
+
+		// returns the error message for a failed 'set_node_module' request
+		function node_module_error_msg(result) {
+			return (result && result.rejected == 'race') ?
+				__('Module settings cannot be changed while a race is running or not yet saved.') :
+				__('Unable to update module') + ': ' + ((result && result.errors) ? result.errors.join('; ') : '');
+		}
+
+		// sends the settings in the given module's form to it (changes take effect at once, not saved on the module);
+		//  a change made while a send is in progress is sent when it finishes
+		function send_node_module_settings(module_el) {
+			if (module_el.data('sending')) {
+				module_el.data('resend', true);
+				return;
+			}
+			var settings = {};
+			var valid_flag = true;
+			module_el.find('.node-module-field').each(function () {
+				var key = $(this).data('key');
+				if (key == 'gain' || key == 'nfft') {
+					settings[key] = parseInt($(this).val());
+					if (isNaN(settings[key]) && !$(this).prop('disabled')) {
+						valid_flag = false;
+					}
+				} else {
+					settings[key] = $(this).val();
+				}
+			});
+			if (!valid_flag) {
+				return;
+			}
+			module_el.data('sending', true);
+			module_el.data('resend', false);
+			show_node_module_message(module_el, __('Updating module') + '...', false);
+			socket.emit('set_node_module', {port: module_el.data('port'), settings: settings, save: false}, function (result) {
+				module_el.data('sending', false);
+				if (result && result.ok) {
+					if (module_el.data('resend')) {
+						send_node_module_settings(module_el);
+					} else {
+						show_node_module_message(module_el, __('Change is in effect; use \'Save to Module\' to keep it after the module restarts'), false);
+					}
+				} else {  // (form shows the module's settings again)
+					read_node_module(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+
+		// saves the module's settings in effect on the module (kept after it restarts)
+		function save_node_module(module_el) {
+			module_el.find('button').prop('disabled', true);
+			show_node_module_message(module_el, __('Saving to module') + '...', false);
+			socket.emit('set_node_module', {port: module_el.data('port'), settings: {}, save: true}, function (result) {
+				module_el.find('button').prop('disabled', false);
+				update_node_module_fields(module_el);
+				if (result && result.ok) {
+					show_node_module_message(module_el, __('Settings saved to module'), false);
+				} else {
+					show_node_module_message(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+
+		// reads all modules the first time the panel is opened
+		function load_node_modules() {
+			if (!node_modules_loaded) {
+				node_modules_loaded = true;
+				$('#node-modules .node-module').each(function () {
+					read_node_module($(this));
+				});
+			}
+		}
+		$('#node-modules > .panel-header').on('click', load_node_modules);
+		setTimeout(function () {  // (panel opened via '#node-modules' in the page address)
+			if ($('#node-modules').hasClass('open')) {
+				load_node_modules();
+			}
+		}, 0);
+
+		$(document).on('change', '#node-modules .node-module-field', function () {
+			var module_el = $(this).closest('.node-module');
+			update_node_module_fields(module_el);
+			send_node_module_settings(module_el);
+		});
+
+		$(document).on('click', '#node-modules .node-module-read', function () {
+			read_node_module($(this).closest('.node-module'));
+		});
+
+		$(document).on('click', '#node-modules .node-module-save', function () {
+			save_node_module($(this).closest('.node-module'));
+		});
+	});
+</script>
+{% endif %}
 
 <div class="panel collapsing">
 	<div class="panel-header">

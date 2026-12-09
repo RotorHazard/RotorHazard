@@ -610,6 +610,28 @@ dialog > button {
 	margin-top: 0.75rem;
 }
 
+/* node modules (Advanced Settings): one block per module, with its info, settings and messages */
+.node-module {
+	margin-top: 1.5rem;
+}
+
+.node-module:first-child {
+	margin-top: 0;
+}
+
+.node-module h3 {
+	overflow-wrap: anywhere;
+}
+
+.node-module-info li {
+	overflow-wrap: anywhere;
+}
+
+.node-module-message.error {
+	color: hsl(8.2, 86.5%, 53.7%);
+	font-weight: bold;
+}
+
 .serial-port-list-table .serial-port-details {
 	cursor: help;
 }
@@ -617,6 +639,30 @@ dialog > button {
 .serial-port-list-table td:first-child code {
 	word-break: normal;
 	white-space: nowrap;
+}
+
+/* popups listing serial ports or showing a port name (wider than other popups, to fit port descriptions and names) */
+.popup.serial-port-list-popup,
+.popup.serial-port-wide-popup {
+	max-width: min(40em, calc(100% - 2rem));
+}
+
+.serial-port-wide-popup .popup-content p {
+	overflow-wrap: anywhere;
+}
+
+.serial-port-list-popup .serial-port-list-table td:last-child {
+	white-space: nowrap;
+}
+
+.serial-port-list-popup .serial-port-entry input {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+/* notice popups for serial ports (long port names are wrapped) */
+.serial-port-notice .popup-content p {
+	overflow-wrap: anywhere;
 }
 
 .serial-port-access-ok {
@@ -1084,6 +1130,11 @@ main.page-home {
 	padding: 0 0.25rem;
 	flex: 1 0 7em;
 	align-self: flex-start;
+}
+
+/* server messages (whose class names may match '.node') are not limited to the node-card width */
+.server-messages li {
+	max-width: none;
 }
 
 .node-controls {

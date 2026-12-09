@@ -191,6 +191,9 @@ from ClusterNodeSet import SecondaryNode, ClusterNodeSet, restore_secondary_pass
 import PageCache
 from util.ButtonInputHandler import ButtonInputHandler
 import util.stm32loader as stm32loader
+import util.esp32flasher as esp32flasher
+from util.esp32_fwupd import Esp32Fwupd, FWUPD_TYPE_ESP32
+import util.node_modules as node_modules
 from interface_mapper import InterfaceMapper, InterfaceType
 
 # Events manager
@@ -266,6 +269,29 @@ ERROR_REPORT_INTERVAL_SECS = 600  # delay between comm-error reports to log
 
 IMDTABLER_JAR_NAME =  PROGRAM_DIR + '/static/IMDTabler.jar'
 NODE_FW_PATHNAME = "firmware/RH_S32_BPill_node.bin"
+FWUPD_TYPE_S32BPILL = 'S32_BPill'
+# node board selected for firmware update (dict with 'port', 'type', 'version', 'proctype'), if any
+FwupdSelection = None
+FWUPD_PORT_WAIT_SECS = 2.0  # for the port selected for node firmware update
+
+# returns the node board selected for firmware update if its port is the current update port, else None
+def getFwupdSelection():
+    if FwupdSelection and RaceContext.interface.get_fwupd_serial_name() == FwupdSelection['port']:
+        return FwupdSelection
+    return None
+
+# sets the node board selected for firmware update
+def setFwupdSelection(portStr, typeStr, versionStr=None, proctypeStr=None):
+    global FwupdSelection
+    FwupdSelection = {'port': portStr, 'type': typeStr, 'version': versionStr, 'proctype': proctypeStr}
+
+# returns the serial port for node firmware update, or None if none is set or the port is not present
+def getFwupdPortStr():
+    import util.SerialPortInfo as SerialPortInfo
+    portStr = RaceContext.interface.get_fwupd_serial_name()
+    if portStr and not SerialPortInfo.port_present(portStr, FWUPD_PORT_WAIT_SECS):
+        return None
+    return portStr
 
 # check if 'log' directory owned by 'root' and change owner to 'pi' user if so
 if RHUtils.checkSetFileOwnerPi(log.LOG_DIR_NAME):
@@ -370,6 +396,19 @@ def getDefNodeFwUpdateUrl():
     try:
         if RaceContext.serverconfig.get_item('GENERAL', 'DEF_NODE_FWUPDATE_URL'):
             return RaceContext.serverconfig.get_item('GENERAL', 'DEF_NODE_FWUPDATE_URL')
+        fwupdSelection = getFwupdSelection()
+        # use firmware package for ESP32 node if one is connected or an ESP32 module was selected for update
+        try:
+            curTypStr = RaceContext.interface.nodes[0].firmware_proctype_str \
+                        if (not fwupdSelection) and len(RaceContext.interface.nodes) else None
+            esp32PathStr = Esp32Fwupd.default_fw_pathname(fwupdSelection, curTypStr)
+            if esp32PathStr:
+                if RELEASE_VERSION.lower().find("dev") > 0:  # if "dev" server version then
+                    # use current "dev" firmware at URL (same location as S32_BPill firmware)
+                    return stm32loader.DEF_BINSRC_STR.rsplit('/', 1)[0] + '/' + os.path.basename(esp32PathStr)
+                return os.path.abspath(os.path.join(PROGRAM_DIR, os.pardir, os.pardir, esp32PathStr))
+        except Exception as ex:
+            logger.debug("Error checking node type for ESP32 firmware: " + str(ex))
         if RELEASE_VERSION.lower().find("dev") > 0:  # if "dev" server version then
             retStr = stm32loader.DEF_BINSRC_STR      # use current "dev" firmware at URL
         else:
@@ -378,7 +417,10 @@ def getDefNodeFwUpdateUrl():
                                                                os.pardir), NODE_FW_PATHNAME))
         # check if file with better-matching processor type (i.e., STM32F4) is available
         try:
-            curTypStr = RaceContext.interface.nodes[0].firmware_proctype_str if len(RaceContext.interface.nodes) else None
+            if fwupdSelection:
+                curTypStr = fwupdSelection['proctype']
+            else:
+                curTypStr = RaceContext.interface.nodes[0].firmware_proctype_str if len(RaceContext.interface.nodes) else None
             if curTypStr:
                 fwTypStr = getFwfileProctypeStr(retStr)
                 if fwTypStr and curTypStr != fwTypStr:
@@ -623,7 +665,8 @@ def render_settings():
                            num_nodes=RaceContext.race.num_nodes,
                            server_messages=RaceContext.rhui.get_ui_server_messages_str(),
                            cluster_has_secondaries=(RaceContext.cluster and RaceContext.cluster.hasSecondaries()),
-                           node_fw_updatable=(RaceContext.interface.get_fwupd_serial_name()!=None),
+                           no_serial_ports_or_nodes=((not RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')) and \
+                                                     len(RaceContext.interface.nodes) <= 0),
                            is_raspberry_pi=RHUtils.is_sys_raspberry_pi())
 
 @APP.route('/advanced-settings')
@@ -636,6 +679,8 @@ def render_advanced_settings():
                            getOption=RaceContext.rhdata.get_option,
                            getConfig=RaceContext.serverconfig.get_item,
                            mockSignals=MockSignal.get_signals(),
+                           nodeModules=[module.summary() for module in \
+                                        node_modules.find_node_modules(RaceContext.interface.get_rh_interface())],
                            __=__,
                            Debug=RaceContext.serverconfig.get_item('GENERAL', 'DEBUG'))
 
@@ -691,8 +736,10 @@ def render_imdtabler():
 @requires_auth
 def render_updatenodes():
     '''Route to update nodes page.'''
+    fwupdPortStr = getFwupdPortStr()
     return render_template('updatenodes.html',
-                           fw_src_str=getDefNodeFwUpdateUrl())
+                           fw_src_str=getDefNodeFwUpdateUrl() if fwupdPortStr else '',  # (blank if no port)
+                           fwupd_port_str=fwupdPortStr)
 
 @APP.route('/plugins')
 @requires_auth
@@ -3170,9 +3217,11 @@ def on_set_config(data):
             set(data['value'] or []) != set(old_serial_ports):
         logger.info("Serial ports change rejected because a race is in progress or not yet saved")
         return {'rejected': 'race'}  # (returned via ack callback)
-    RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
+    serial_ports_flag = (data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS')
+    if not serial_ports_flag:  # (serial ports are saved after the connection check below)
+        RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
     serial_ports_result = None
-    if data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS':
+    if serial_ports_flag:
         try:
             with SERIAL_PORTS_LOCK:
                 serial_ports_result = apply_serial_ports_change(old_serial_ports, data['value'])
@@ -3191,9 +3240,9 @@ def on_set_config(data):
                                    'attempted': added_ports,
                                    'failed': [port for port in added_ports if port not in open_ports],
                                    'restart_ports': opened_ports, 'error': True}
-        if serial_ports_result['failed']:  # an added port that yielded no node is not kept in the configuration
+        if serial_ports_result['failed']:  # an added port that yielded no node is not put in the configuration
             data['value'] = [port for port in data['value'] if port not in serial_ports_result['failed']]
-            RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
+        RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
         if serial_ports_result['restart']:
             RaceContext.serverstate.set_restart_required()
     if data['section'] == 'GENERAL' and data['key'] == 'ADMIN_SOCKET_AUTH':
@@ -3217,7 +3266,178 @@ def on_set_config(data):
     if serial_ports_result is not None:  # (returned via ack callback)
         return {'attempted': serial_ports_result['attempted'], 'failed': serial_ports_result['failed'],
                 'restart_ports': serial_ports_result.get('restart_ports', []),
+                'esp32_ports': serial_ports_result.get('esp32_ports', []),
+                'denied_ports': serial_ports_result.get('denied_ports', []),
+                'denied_msgs': serial_ports_result.get('denied_msgs', []),
                 'error': serial_ports_result.get('error', False)}
+
+@SOCKET_IO.on('setup_esp32_fwupd_port')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_setup_esp32_fwupd_port(data):
+    '''Adds the given ESP32 serial port to the configuration and selects it for node firmware update;
+       returns (via ack callback) a dict with 'ok' (True if done)'''
+    port = data.get('port') if data else None
+    if not port or not Esp32Fwupd.is_module_port(port):
+        logger.info("Serial port '{}' not set up for ESP32 firmware update, as no ESP32 module found there".format(port))
+        return {'ok': False}
+    denied_msg = getPortAccessDeniedMsg(port)
+    if denied_msg:
+        logger.warning(denied_msg)
+        return {'ok': False, 'message': denied_msg}
+    if RaceContext.race.race_status != RaceStatus.READY:
+        return {'ok': False, 'rejected': 'race'}
+    serial_ports = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
+    if port not in serial_ports:
+        serial_ports.append(port)
+        RaceContext.serverconfig.set_item('GENERAL', 'SERIAL_PORTS', serial_ports)
+        Events.trigger(Evt.CONFIG_SET, {
+            'section': 'GENERAL',
+            'key': 'SERIAL_PORTS',
+            'value': serial_ports,
+            })
+    RaceContext.interface.set_mock_fwupd_serial_obj(port)
+    setFwupdSelection(port, FWUPD_TYPE_ESP32)
+    logger.info("Serial port '{}' added and selected for ESP32 node firmware update".format(port))
+    return {'ok': True}
+
+# returns a message for a serial port that the server process lacks permission to open (None if not so)
+def getPortAccessDeniedMsg(port):
+    import util.SerialPortInfo as SerialPortInfo
+    info = SerialPortInfo.port_access_denied_info(port)
+    if not info:
+        return None
+    return __("Permission denied for serial port {0}; add the server user ({1}) to the '{2}' group (for example: sudo usermod -aG {2} {1}), then log out and back in and restart the server").\
+                format(port, info['user'], info['group'])
+
+# returns the type of node board for firmware update (ESP32 or S32_BPill) indicated by the given processor type
+def getFwupdTypeForProctype(proctypeStr):
+    if proctypeStr:
+        if esp32flasher.is_esp32_proctype(proctypeStr):
+            return FWUPD_TYPE_ESP32
+        if proctypeStr.upper().startswith('STM32'):
+            return FWUPD_TYPE_S32BPILL
+    return None
+
+@SOCKET_IO.on('select_fwupd_port')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_select_fwupd_port(data):
+    '''Selects the given serial port for node firmware update if a node board (ESP32 or S32_BPill) is
+       validated there; returns (via ack callback) a dict with 'ok' (True if selected) and 'type' '''
+    import util.SerialPortInfo as SerialPortInfo
+    port = data.get('port') if data else None
+    rh_interface = RaceContext.interface.get_rh_interface()
+    if not port or not rh_interface:
+        return {'ok': False}
+    if SerialPortInfo.is_url_port(port):
+        logger.info("Network node port '{}' not selected for node firmware update (not supported)".format(port))
+        return {'ok': False, 'message': __('Flashing of network nodes is not supported.')}
+    port_key = SerialPortInfo._norm_key(port)
+    # port already open for nodes: use the node there
+    open_nodes = list(rh_interface.nodes)
+    if rh_interface.info_node_obj and rh_interface.info_node_obj not in open_nodes:
+        open_nodes.append(rh_interface.info_node_obj)
+    for node in open_nodes:
+        serial_obj = getattr(node, 'serial', None)
+        if serial_obj is not None and SerialPortInfo._norm_key(serial_obj.port) == port_key:
+            typeStr = getFwupdTypeForProctype(node.firmware_proctype_str)
+            if not typeStr:
+                logger.info("Node on serial port '{}' (type={}) is not a node board that can be flash-updated".\
+                            format(port, node.firmware_proctype_str))
+                return {'ok': False}
+            rh_interface.set_fwupd_serial_obj(serial_obj)
+            setFwupdSelection(serial_obj.name, typeStr, node.firmware_version_str, node.firmware_proctype_str)
+            logger.info("Serial port '{}' selected for node firmware update ({}, open node)".format(port, typeStr))
+            return {'ok': True, 'type': typeStr}
+    # port not open: attempt connection to a node there, then close the port
+    denied_msg = getPortAccessDeniedMsg(port)
+    if denied_msg:
+        logger.warning(denied_msg)
+        return {'ok': False, 'message': denied_msg}
+    import serial_node  #pylint: disable=import-error
+    info_nodes = []
+    probe_nodes = []
+    try:
+        with SERIAL_PORTS_LOCK:
+            probe_nodes = serial_node.discover(len(rh_interface.nodes), None, False, ports=[port], \
+                                               set_info_node_obj_fn=info_nodes.append)
+    except Exception as ex:
+        logger.info("Error connecting to serial port '{}': {}".format(port, ex))
+    found_node = (probe_nodes or info_nodes or [None])[0]
+    for node in probe_nodes + info_nodes:
+        try:
+            node.serial.close()
+        except Exception:
+            pass
+    typeStr = getFwupdTypeForProctype(found_node.firmware_proctype_str) if found_node else None
+    if typeStr:
+        versionStr = found_node.firmware_version_str
+        proctypeStr = found_node.firmware_proctype_str
+    elif (not found_node) and Esp32Fwupd.is_module_port(port):
+        typeStr = FWUPD_TYPE_ESP32  # ESP32 module without timer firmware
+        versionStr = proctypeStr = None
+    else:
+        logger.info("Unable to connect to or validate node board on serial port '{}'{}; no port selected".format(port, \
+                    (" (type={})".format(found_node.firmware_proctype_str) if found_node else "")))
+        return {'ok': False}
+    RaceContext.interface.set_mock_fwupd_serial_obj(port)
+    setFwupdSelection(port, typeStr, versionStr, proctypeStr)
+    logger.info("Serial port '{}' selected for node firmware update ({}{})".format(port, typeStr, \
+                (", version=" + versionStr) if versionStr else ""))
+    return {'ok': True, 'type': typeStr}
+
+# returns the given node-module data (from 'read()') with its labels translated
+def translateNodeModuleData(data):
+    data['info'] = [[__(label), value] for label, value in data['info']]
+    for spec in data['settings_spec']:
+        spec['label'] = __(spec['label'])
+        if spec.get('desc'):
+            spec['desc'] = __(spec['desc'])
+        if spec.get('options'):
+            spec['options'] = [[value, __(text)] for value, text in spec['options']]
+    return data
+
+@SOCKET_IO.on('get_node_module')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_get_node_module(data):
+    '''Returns (via ack callback) the info and settings read from the node module on the given serial port:
+       a dict with 'ok' and either 'info', 'settings' and 'settings_spec', or 'error' '''
+    port = data.get('port') if data else None
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not module:
+        return {'ok': False, 'error': __("No node module found on serial port {}").format(port)}
+    try:
+        result = translateNodeModuleData(module.read())
+    except RuntimeError as ex:
+        logger.info("Unable to read node module on port '{}': {}".format(port, ex))
+        return {'ok': False, 'error': str(ex)}
+    result['ok'] = True
+    result['race_ready'] = (RaceContext.race.race_status == RaceStatus.READY)  # (changes allowed)
+    return result
+
+@SOCKET_IO.on('set_node_module')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_set_node_module(data):
+    '''Applies the given settings to the node module on the given serial port (and saves them on the module if
+       'save' is true); returns (via ack callback) a dict with 'ok', and 'errors' or 'rejected' if not done'''
+    port = data.get('port') if data else None
+    if RaceContext.race.race_status != RaceStatus.READY:
+        return {'ok': False, 'rejected': 'race'}
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not module:
+        return {'ok': False, 'errors': [__("No node module found on serial port {}").format(port)]}
+    try:
+        errors = module.apply(data.get('settings'), bool(data.get('save')))
+    except RuntimeError as ex:
+        errors = [str(ex)]
+    if errors:
+        logger.warning("Unable to update node module on port '{}': {}".format(port, "; ".join(errors)))
+        return {'ok': False, 'errors': errors}
+    logger.info("Node module on port '{}' updated{}".format(port, " and saved" if data.get('save') else ""))
+    return {'ok': True}
 
 @SOCKET_IO.on('list_serial_ports')
 @requires_socketio_auth
@@ -3581,11 +3801,63 @@ def get_pilotrace(data):
                 'marshal_type': pilotrace.marshal_type
             })
 
+# when a different port was selected for the update, removes configured serial ports that are not in use by nodes
+#  (non-operational), then adds the given firmware-update port to the configuration if no serial ports are
+#  configured and there are no nodes
+def configureFwupdPortIfNone(portStr):
+    import util.SerialPortInfo as SerialPortInfo
+    if portStr and getFwupdSelection():
+        rh_interface = RaceContext.interface.get_rh_interface()
+        open_ports = rh_interface.get_serial_port_names() if rh_interface else set()
+        configured = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
+        port_key = SerialPortInfo._norm_key(portStr)
+        kept = [port for port in configured if port in open_ports or SerialPortInfo._norm_key(port) == port_key]
+        if kept != configured:
+            RaceContext.serverconfig.set_item('GENERAL', 'SERIAL_PORTS', kept)
+            Events.trigger(Evt.CONFIG_SET, {
+                'section': 'GENERAL',
+                'key': 'SERIAL_PORTS',
+                'value': kept,
+                })
+            logger.info("Non-operational serial port(s) {} removed from configuration (port '{}' selected for update)".\
+                        format([port for port in configured if port not in kept], portStr))
+    if portStr and not RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') and \
+            len(RaceContext.interface.nodes) <= 0:
+        check_serial_ports_appeared.seen_present.add(portStr)  # not opened as a node port while being updated
+        RaceContext.serverconfig.set_item('GENERAL', 'SERIAL_PORTS', [portStr])
+        Events.trigger(Evt.CONFIG_SET, {
+            'section': 'GENERAL',
+            'key': 'SERIAL_PORTS',
+            'value': [portStr],
+            })
+        logger.info("Serial port '{}' added to configuration (no serial ports were configured)".format(portStr))
+
+# returns (version, processor type) of firmware on the node board selected for update (None if unknown)
+def getFwupdCurrentVersionType(rhInterfaceObj):
+    fwupdSelection = getFwupdSelection()
+    if fwupdSelection:
+        return fwupdSelection['version'], fwupdSelection['proctype']
+    info_node = rhInterfaceObj.get_info_node_obj() if rhInterfaceObj else None
+    if info_node:
+        return info_node.firmware_version_str, info_node.firmware_proctype_str
+    return None, None
+
+# checks and runs ESP32 node firmware updates
+Esp32FwupdObj = Esp32Fwupd(RaceContext, SOCKET_IO.emit, __, log.wait_for_queue_empty, getFwupdSelection, \
+                           getFwupdPortStr, getFwupdCurrentVersionType, getPortAccessDeniedMsg, \
+                           stop_background_threads, configureFwupdPortIfNone)
+
 @SOCKET_IO.on('check_bpillfw_file')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
 def check_bpillfw_file(data):
     fileStr = data['src_file_str']
+    if not (fileStr and fileStr.strip()):  # no file given; no file access
+        SOCKET_IO.emit('upd_set_info_text', "<br><br><br><br>")
+        return
+    if Esp32FwupdObj.handles_src(fileStr):
+        Esp32FwupdObj.check_src(fileStr)
+        return
     logger.debug("Checking node firmware file: " + fileStr)
     dataStr = None
     try:
@@ -3626,17 +3898,24 @@ def check_bpillfw_file(data):
         if not rhInterfaceObj:
             infoStr = infoStr + "No updatable interfaces are available on this device";
             SOCKET_IO.emit('upd_set_info_text', infoStr)
+        elif not getFwupdPortStr():
+            infoStr += __("No serial port is selected for the update; use 'Select Port' to select one")
+            SOCKET_IO.emit('upd_set_info_text', infoStr)
         else:
-            info_node = rhInterfaceObj.get_info_node_obj()
+            fwupdSelection = getFwupdSelection()
+            info_node = rhInterfaceObj.get_info_node_obj() if not fwupdSelection else None
             curNodeStr = info_node.firmware_version_str if info_node else None
-            if curNodeStr:
+            curRTypStr = None
+            if fwupdSelection and fwupdSelection['version']:  # node board selected via 'Select Port'
+                curRTypStr = fwupdSelection['proctype']
+                curNodeStr = fwupdSelection['version'] + ((" (" + curRTypStr + ")") if curRTypStr else "")
+            elif curNodeStr:
                 tsStr = info_node.firmware_timestamp_str
                 if tsStr:
                     curRTypStr = info_node.firmware_proctype_str
                     ptStr = (curRTypStr + ", ") if curRTypStr else ""
                     curNodeStr += " ({}{}: {})".format(ptStr, __("Build timestamp"), tsStr)
             else:
-                curRTypStr = None
                 curNodeStr = "({})".format(__("(unknown)"))
             infoStr += __("Current firmware version: ") + curNodeStr
             if fwRTypStr and curRTypStr and fwRTypStr != curRTypStr:
@@ -3654,14 +3933,27 @@ def check_bpillfw_file(data):
 @catchLogExceptionsWrapper
 def do_bpillfw_update(data):
     srcStr = data['src_file_str']
+    if not (srcStr and srcStr.strip()):  # no file given (the loader would otherwise use its default URL)
+        logger.info("Node update not started, as no firmware file was specified")
+        return
+    if Esp32FwupdObj.handles_src(srcStr):
+        Esp32FwupdObj.run_update(srcStr, data.get('install_esptool', False))
+        return
     portStr = RaceContext.interface.get_fwupd_serial_name()
+    if portStr and not getFwupdPortStr():  # update port is set but not present
+        logger.info("Node update not started, as serial port '{}' is not present".format(portStr))
+        return
     msgStr = __("Performing S32_BPill update, port='{}', file: {}").format(portStr, srcStr)
     logger.info(msgStr)
     SOCKET_IO.emit('upd_messages_init', (msgStr + "\n"))
     stop_background_threads()
     gevent.sleep(0.1)
     try:
-        jump_to_node_bootloader()
+        configureFwupdPortIfNone(portStr)
+        rhInterfaceObj = RaceContext.interface.get_rh_interface()
+        # node board selected on a port not open for nodes is not sent the jump command (it would go to the open nodes)
+        if not (getFwupdSelection() and rhInterfaceObj and portStr not in rhInterfaceObj.get_serial_port_names()):
+            jump_to_node_bootloader()
         RaceContext.interface.close_fwupd_serial_port()
         s32Logger = logging.getLogger("stm32loader")
         def doS32Log(msgStr):  # send message to update-messages window and log file
@@ -4226,17 +4518,45 @@ def _do_init_rh_interface():
                                     "get_info_node_obj") and RaceContext.interface.get_info_node_obj()):
                         logger.info("Unable to initialize serial node(s): {0}".format(
                             RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')))
-                        logger.info("If an S32_BPill board is connected, its processor may need to be flash-updated")
+                        logger.info("If a node board is connected, its processor may need to be flash-updated")
                         # enter serial port name so it's available for node firmware update
                         if getattr(RaceContext.interface, "set_mock_fwupd_serial_obj"):
-                            RaceContext.interface.set_mock_fwupd_serial_obj(
-                                RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')[0])
-                            RaceContext.rhui.set_ui_message('stm32', \
-                                           __("Server is unable to communicate with node processor") + ". " + \
-                                           __("If an S32_BPill board is connected, you may attempt to") + \
-                                           " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
-                                           __("its processor."), \
-                                           header='Warning', subclass='no-comms')
+                            serial_ports = RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')
+                            denied_msgs = [msg for msg in (getPortAccessDeniedMsg(port) for port in serial_ports) if msg]
+                            esp32Port, assumedFlag = (None, False) if denied_msgs else \
+                                                     Esp32Fwupd.find_module_port(serial_ports)
+                            if denied_msgs:  # configured port that the server process lacks permission to open
+                                logger.warning(denied_msgs[0])
+                                RaceContext.rhui.set_ui_message('stm32', \
+                                               __("Server is unable to communicate with node processor") + ". " + \
+                                               denied_msgs[0], header='Warning', subclass='no-comms')
+                            elif esp32Port:  # ESP32 module (without timer firmware) on configured port
+                                RaceContext.interface.set_mock_fwupd_serial_obj(esp32Port)
+                                setFwupdSelection(esp32Port, FWUPD_TYPE_ESP32)
+                                logger.info("ESP32 module {} on serial port '{}'; it may need to be flash-updated".\
+                                            format(("assumed (not an S32_BPill board)" if assumedFlag else "found"), \
+                                                   esp32Port))
+                                RaceContext.rhui.set_ui_message('stm32', \
+                                               __("Server is unable to communicate with node processor") + ". " + \
+                                               (__("If an ESP32 module is connected, you may") if assumedFlag else \
+                                                __("An ESP32 module was detected; you may")) + \
+                                               " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
+                                               __("it with timer firmware."), \
+                                               header='Warning', subclass='no-comms')
+                            else:
+                                RaceContext.interface.set_mock_fwupd_serial_obj(serial_ports[0])
+                                RaceContext.rhui.set_ui_message('stm32', \
+                                               __("Server is unable to communicate with node processor") + ". " + \
+                                               __("If a node board is connected, you may attempt to") + \
+                                               " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
+                                               __("its processor."), \
+                                               header='Warning', subclass='no-comms')
+                    else:  # nodes found; log configured ports where none were found
+                        rhInterfaceObj = RaceContext.interface.get_rh_interface()
+                        nodePortNames = rhInterfaceObj.get_serial_port_names() if rhInterfaceObj else set()
+                        for portStr in RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS'):
+                            if portStr not in nodePortNames:
+                                logger.error("No serial node found at configured port '{}'".format(portStr))
                 else:
                     logger.info("Unable to initialize specified serial node(s): {0}".format(
                         RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS')))
@@ -4268,18 +4588,25 @@ def _do_init_rh_interface():
         logger.exception("Error initializing RH interface")
         return False
 
+# returns the "no receiver nodes found" UI message, with a link that opens the 'Select Nodes' popup
+def noNodesFoundMsgStr():
+    return __("No receiver nodes found") + "; " + __("add nodes using the") + \
+           " <a href=\"#\" class=\"select-nodes-link\">" + __("Select Nodes") + "</a> " + __("function")
+
 # expects the interfaces already cleared, as done at the start of 'rh_program_initialize()'
 def initialize_rh_interface():
     if not _do_init_rh_interface():
         return False
     if RaceContext.race.num_nodes == 0:
         logger.warning('*** WARNING: NO RECEIVER NODES FOUND ***')
-        RaceContext.rhui.set_ui_message(
-            'node',
-            __("No receiver nodes found"),
-            header='Warning',
-            subclass='none'
-            )
+        # (not shown with the "unable to communicate with node processor" warning)
+        if not RaceContext.rhui.is_ui_message_set('stm32'):
+            RaceContext.rhui.set_ui_message(
+                'node',
+                noNodesFoundMsgStr(),
+                header='Warning',
+                subclass='none'
+                )
     RaceContext.interface.pass_record_callback = pass_record_callback
     RaceContext.interface.new_enter_or_exit_at_callback = new_enter_or_exit_at_callback
     RaceContext.interface.node_crossing_callback = node_crossing_callback
@@ -4308,8 +4635,13 @@ def check_serial_ports_appeared():
         if present is None:
             return
         configured = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
+        # port of ESP32 module (without timer firmware) selected for update is not opened as a node port,
+        #  as opening it resets the module
+        fwupdSelection = getFwupdSelection()
+        esp32_fwupd_port = fwupdSelection['port'] if fwupdSelection and fwupdSelection['type'] == FWUPD_TYPE_ESP32 \
+                                                     and not fwupdSelection['version'] else None
         appeared = [port for port in configured if port in present and \
-                    port not in check_serial_ports_appeared.seen_present]
+                    port not in check_serial_ports_appeared.seen_present and port != esp32_fwupd_port]
         check_serial_ports_appeared.seen_present = present
         if appeared:
             logger.info("Serial port(s) {} became available; trying to open".format(appeared))
@@ -4332,8 +4664,8 @@ def present_unopened_serial_ports(include_url_ports=True):
 
 def apply_serial_ports_change(old_ports, new_ports):
     '''Opens added and closes removed serial ports without a server restart; returns a dict with
-       'restart' (True if restart is still needed), 'attempted' (added ports that were tried)
-       and 'failed' (attempted ports that yielded no node)'''
+       'restart' (True if restart is still needed), 'attempted' (added ports that were tried),
+       'failed' (attempted ports that yielded no node) and 'esp32_ports' (failed ports on ESP32 modules)'''
     import util.SerialPortInfo as SerialPortInfo
     old_ports = list(old_ports or [])
     new_ports = list(new_ports or [])
@@ -4394,8 +4726,8 @@ def apply_serial_ports_change(old_ports, new_ports):
                 RaceContext.rhui.clear_ui_message('stm32')  # clear "unable to communicate with node processor" warning
             if RaceContext.race.num_nodes > 0:
                 RaceContext.rhui.clear_ui_message('node')
-            else:
-                RaceContext.rhui.set_ui_message('node', __("No receiver nodes found"), header='Warning', subclass='none')
+            elif not RaceContext.rhui.is_ui_message_set('stm32'):
+                RaceContext.rhui.set_ui_message('node', noNodesFoundMsgStr(), header='Warning', subclass='none')
             init_race_state()
             RaceContext.race.updateSeatColors()
             if BACKGROUND_THREADS_ENABLED:
@@ -4413,7 +4745,19 @@ def apply_serial_ports_change(old_ports, new_ports):
             check_serial_ports_appeared.seen_present.discard(port)
         else:
             check_serial_ports_appeared.seen_present.add(port)
-    return {'restart': False, 'attempted': added_ports + dup_ports, 'failed': failed_ports + dup_ports}
+    # failed ports that the server process lacks permission to open
+    denied_msgs = {}
+    for port in failed_ports:
+        msg = getPortAccessDeniedMsg(port)
+        if msg:
+            logger.warning(msg)
+            denied_msgs[port] = msg
+    # failed ports on ESP32 modules (without timer firmware) can be set up for firmware update
+    esp32_ports = [port for port in failed_ports if port not in denied_msgs and \
+                   Esp32Fwupd.is_module_port(port)]
+    return {'restart': False, 'attempted': added_ports + dup_ports, 'failed': failed_ports + dup_ports,
+            'esp32_ports': esp32_ports, 'denied_ports': list(denied_msgs.keys()),
+            'denied_msgs': list(denied_msgs.values())}
 
 # Create and save server/node information
 def buildServerInfo():
@@ -4436,7 +4780,7 @@ def reportServerInfo():
                 logger.info('** WARNING: Node firmware is out of date and may not function properly **')
                 msgStr = __("Node firmware is out of date and may not function properly")
                 if RaceContext.interface.get_fwupd_serial_name() != None:
-                    msgStr += ". " + __("If an S32_BPill board is connected, you should") + \
+                    msgStr += ". " + __("If a node board is connected, you may attempt to") + \
                               " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
                               __("its processor.")
                 RaceContext.rhui.set_ui_message('node-obs', msgStr, header='Warning', subclass='api-not-supported')
@@ -4444,7 +4788,7 @@ def reportServerInfo():
                 logger.info('** NOTICE: Node firmware update is available **')
                 msgStr = __("Node firmware update is available")
                 if RaceContext.interface.get_fwupd_serial_name() != None:
-                    msgStr += ". " + __("If an S32_BPill board is connected, you should") + \
+                    msgStr += ". " + __("If a node board is connected, you may attempt to") + \
                               " <a href=\"/updatenodes\">" + __("flash-update") + "</a> " + \
                               __("its processor.")
                 RaceContext.rhui.set_ui_message('node-old', msgStr, header='Notice', subclass='api-low')

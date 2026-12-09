@@ -62,6 +62,16 @@ RHFEAT_STM32_MODE = 0x0004      # STM 32-bit processor running multiple nodes
 RHFEAT_JUMPTO_BOOTLDR = 0x0008  # JUMP_TO_BOOTLOADER command supported
 RHFEAT_IAP_FIRMWARE = 0x0010    # in-application programming of firmware supported
 
+try:
+    from util.esp32flasher import is_esp32_proctype
+except ImportError:
+    def is_esp32_proctype(proctype_str):
+        return False
+
+# returns True if given node is an ESP32 node that is flash-updated via esptool
+def is_esp32_fw_node(node):
+    return is_esp32_proctype(getattr(node, 'firmware_proctype_str', None))
+
 UPDATE_SLEEP = float(os.environ.get('RH_UPDATE_INTERVAL', '0.1')) # Main update loop delay
 MAX_RETRY_COUNT = 4 # Limit of I/O retries
 MAX_FREQUENCY_RETRY_COUNT = 4 # Limit of retries for frequency setting
@@ -156,7 +166,7 @@ class RHInterface(BaseHardwareInterface):
                 if flags_val:
                     node.rhfeature_flags = flags_val
                     # if node supports in-app fw update then save port name
-                    if (not self.fwupd_serial_obj) and hasattr(node, 'serial') and node.serial and \
+                    if self._fwupd_serial_obj_unset() and hasattr(node, 'serial') and node.serial and \
                             (node.rhfeature_flags & (RHFEAT_STM32_MODE|RHFEAT_IAP_FIRMWARE)) != 0:
                         self.set_fwupd_serial_obj(node.serial)
 
@@ -186,9 +196,13 @@ class RHInterface(BaseHardwareInterface):
             if flags_val:
                 node.rhfeature_flags = flags_val
                 # if first node that supports in-app fw update then save port name
-                if (not self.fwupd_serial_obj) and hasattr(node, 'serial') and node.serial and \
+                if self._fwupd_serial_obj_unset() and hasattr(node, 'serial') and node.serial and \
                         (node.rhfeature_flags & (RHFEAT_STM32_MODE|RHFEAT_IAP_FIRMWARE)) != 0:
                     self.set_fwupd_serial_obj(node.serial)
+        # save port name of ESP32 node for update of firmware via esptool
+        if self._fwupd_serial_obj_unset() and hasattr(node, 'serial') and node.serial and \
+                is_esp32_fw_node(node):
+            self.set_fwupd_serial_obj(node.serial)
 
     def discover_nodes(self, *args, **kwargs):
         kwargs['set_info_node_obj_fn'] = self.set_info_node_obj
@@ -710,6 +724,11 @@ class RHInterface(BaseHardwareInterface):
                 # assume success on disable (frequency=0)
                 success = True
 
+        # warns if the node kept a different frequency (such as one outside the range its firmware supports)
+        if frequency and node.frequency != frequency:
+            logger.warning("Node {0} did not accept frequency {1} MHz (node firmware may not support it); node remains at {2} MHz".\
+                           format(node_index + 1, frequency, node.frequency))
+
         return success
 
     def transmit_enter_at_level(self, node, level):
@@ -779,7 +798,12 @@ class RHInterface(BaseHardwareInterface):
         serial_obj.name = port_name
         serial_obj.open = mock_no_op
         serial_obj.close = mock_no_op
+        serial_obj.rh_mock = True  # (replaced by the serial object of a node opened later)
         self.fwupd_serial_obj = serial_obj
+
+    # returns True if no serial object (or only a mock one) is set for node firmware update
+    def _fwupd_serial_obj_unset(self):
+        return (not self.fwupd_serial_obj) or getattr(self.fwupd_serial_obj, 'rh_mock', False)
 
     def get_fwupd_serial_name(self):
         return self.fwupd_serial_obj.name if self.fwupd_serial_obj else None
