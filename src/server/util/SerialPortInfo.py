@@ -219,6 +219,13 @@ def port_present(port, wait_secs=0):
         time.sleep(PORT_RECHECK_INTERVAL_SECS)
 
 
+def is_onboard_uart_port(port):
+    '''Returns True if the given serial port is an on-board UART (such as /dev/serial0 or /dev/ttyAMA0 on a
+       Raspberry Pi), going by its name (so it doesn't need to be present)'''
+    port = str(port).strip()
+    return any(re.fullmatch(r'(tty(AMA|S)|serial)\d+', os.path.basename(path)) for path in (port, os.path.realpath(port)))
+
+
 def is_espressif_usb_port(port, wait_secs=0):
     '''Returns True if the given serial port is the native USB port of an Espressif chip (such as an ESP32-C5),
        without opening it; if 'wait_secs' is given, a missing port is checked again for up to that time.'''

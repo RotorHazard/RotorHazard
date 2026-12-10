@@ -3098,7 +3098,7 @@
 			{% endif %}
 			<a href="/hardwarelog" class="debug button-like">{{ __('Server Log') }}</a>
 			<button id="download_logs">{{ __('Download Logs') }}</button>
-			{% if no_serial_ports_or_nodes %}
+			{% if show_select_nodes %}
 			<button id="select_nodes" type="button">{{ __('Select Nodes') }}</button>
 			{% endif %}
 			<a href="/updatenodes" class="debug button-like">{{ __('Update Nodes') }}</a>

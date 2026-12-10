@@ -16,10 +16,14 @@ from RHInterface import READ_REVISION_CODE, READ_MULTINODE_COUNT, MAX_RETRY_COUN
                         JUMP_TO_BOOTLOADER, READ_FW_PROCTYPE, SEND_STATUS_MESSAGE
 
 try:
-    from util.SerialPortInfo import is_espressif_usb_port
+    from util.SerialPortInfo import is_espressif_usb_port, is_onboard_uart_port, port_present
 except ImportError:
     def is_espressif_usb_port(port):
         return False
+    def is_onboard_uart_port(port):
+        return False
+    def port_present(port):
+        return True
 
 BOOTLOADER_CHILL_TIME = 2 # Delay for USB to switch from bootloader to serial mode
 SERIAL_BAUD_RATES = [921600, 115200]
@@ -606,7 +610,10 @@ def discover(idxOffset, config, isS32BPillFlag=False, *args, ports=None, **kwarg
                 else:
                     logger.warning('Unable to fetch revision code for serial node at "{0}"'.format(comm))
             except SERIAL_PORT_ERRORS + (ValueError,) as ex:  # (includes termios.error, as when a USB device goes away while probed)
-                logger.log(fail_log_level, "Error initializing configured serial node '{}':  {}".format(comm, ex))
+                # a missing port is logged as a warning, unless it is the port of the S32_BPill
+                missing_flag = is_url_port(comm) or not ((isS32BPillFlag and is_onboard_uart_port(comm)) or port_present(comm))
+                logger.log((logging.WARNING if missing_flag else fail_log_level), \
+                           "Error initializing configured serial node '{}':  {}".format(comm, ex))
                 if node_serial_obj and not any(getattr(node, 'serial', None) is node_serial_obj for node in nodes):
                     try:
                         node_serial_obj.close()

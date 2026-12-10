@@ -1652,8 +1652,9 @@ function close_serial_port_popup(popup_el) {
 }
 
 // saves the given serial-ports list; for added ports a popup is shown while connecting and then the outcome
-//  (an ESP32 module without timer firmware is offered for flash-update); 'done_fn(result)' is called when finished
-function save_serial_ports_config(values, added, done_fn) {
+//  (an ESP32 module without timer firmware is offered for flash-update); 'done_fn(result)' is called when finished;
+//  if 'add_flag' then the given ports are added to the configured ones
+function save_serial_ports_config(values, added, done_fn, add_flag) {
 	var connecting_msg = null;
 	if (added.length) {
 		connecting_msg = show_serial_port_popup(
@@ -1662,7 +1663,8 @@ function save_serial_ports_config(values, added, done_fn) {
 	var data = {
 		section: 'GENERAL',
 		key: 'SERIAL_PORTS',
-		value: values
+		value: values,
+		add_flag: !!add_flag
 	};
 	socket.emit('set_config', data, function (result) {
 		if (result && result.rejected == 'race') {
@@ -1830,7 +1832,7 @@ function show_select_nodes_popup() {
 	show_serial_port_list_popup(__('Select Nodes Port'), __('Add'), function (port) {
 		return port.configured ? __('Configured') : null;
 	}, function (port) {
-		save_serial_ports_config([port], [port]);
+		save_serial_ports_config([port], [port], null, true);
 	});
 }
 

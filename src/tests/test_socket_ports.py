@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import gevent
 import gevent.lock  # (serial_node uses it without importing it; the server imports it first)
@@ -320,6 +321,17 @@ class SocketNodeTest(unittest.TestCase):
         self.nodes = serial_node.discover(0, None, ports=['rfc2217://127.0.0.1:{}'.format(self.port),
                                                           ' ' + self.url, 'nosuch://x:1', self.url])
         self.assertEqual(len(self.nodes), SEATS)
+
+    def test_missing_port_log_level(self):
+        '''A missing configured port is logged as a warning, or as an error if it is the port of the S32_BPill'''
+        config = mock.Mock()
+        for port, args, level in (('/dev/ttyAMA97', (0, config, False), 'WARNING'), ('/dev/ttyAMA97', (0, config, True), 'ERROR'),
+                                  ('/dev/ttyACM97', (0, config, True), 'WARNING'), ('/dev/ttyACM97', (1, config, False), 'WARNING')):
+            config.get_item.return_value = [port]
+            with self.assertLogs(serial_node.logger, 'WARNING') as logs, \
+                    mock.patch.object(serial_node, 'port_present', return_value=False):
+                self.assertEqual(serial_node.discover(*args), [])
+            self.assertEqual([rec.levelname for rec in logs.records], [level])
 
     def test_silent_node_listener_up(self):
         '''The node is off but its bridge still accepts connections: few reconnects, no reopen reported,
