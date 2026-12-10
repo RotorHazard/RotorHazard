@@ -526,6 +526,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(check(False, 103), [])
             self.assertEqual(check(True, 104), [])
             self.assertFalse(rhui.is_ui_message_set('node-port'))
+            intf.set_lost_ports.assert_not_called()
             # longer loss gives one warning
             self.assertEqual(check(False, 105), [])
             with self.assertLogs(level='WARNING') as logs:
@@ -533,9 +534,14 @@ class ServerTest(unittest.TestCase):
             self.assertEqual([rec.levelname for rec in logs.records], ['WARNING'])
             self.assertEqual(check(False, 109), [])
             self.assertIn('Port COM5 cannot be accessed and may need to be reconnected', rhui.get_ui_server_messages_str())
-            # reconnected
+            # reconnected, then settings restored
+            intf.is_port_restored.return_value = False
+            self.assertEqual(check(True, 110), [])
+            self.assertTrue(rhui.is_ui_message_set('node-port'))
+            intf.is_port_restored.return_value = True
             self.assertEqual(check(True, 110), ["Node port 'COM5' reconnected"])
             self.assertFalse(rhui.is_ui_message_set('node-port'))
+            self.assertEqual(intf.set_lost_ports.call_count, 2)  # (lost, reconnected)
             # lost port removed from configuration
             check(False, 111)
             check(False, 115)

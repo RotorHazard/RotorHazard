@@ -316,6 +316,32 @@ class SocketNodeTest(unittest.TestCase):
                 return
         self.fail('port not marked lost')
 
+    def test_heartbeat_lost_port(self):
+        '''A node on a port reported as lost is displayed with zero RSSI; until then the last value is held'''
+        nodes = self.discover()
+        intf = self.idle_interface(nodes)
+        intf.lost_ports = set()
+        for node in nodes:
+            node.current_rssi = 50
+            node.crossing_flag = True
+        def shown():
+            data = intf.get_heartbeat_json()
+            return data['current_rssi'], data['crossing_flag']
+        nodes[0].handle_port_error(intf, 'test')
+        self.assertEqual(shown(), ([50] * SEATS, [True] * SEATS))
+        self.assertFalse(intf.is_port_restored(self.url))
+        intf.set_lost_ports([self.url])
+        self.assertEqual(shown(), ([0] * SEATS, [False] * SEATS))
+        self.assertEqual([node.current_rssi for node in nodes], [50] * SEATS)
+        # reopened, then settings restored
+        nodes[0].serial.rh_reopen_pending = False
+        nodes[0].serial.rh_reopen_count = 1
+        self.assertFalse(intf.is_port_restored(self.url))
+        nodes[0].rh_restored_count = 1
+        self.assertTrue(intf.is_port_restored(self.url))
+        intf.set_lost_ports([])
+        self.assertEqual(shown(), ([50] * SEATS, [True] * SEATS))
+
     def test_unsupported_urls(self):
         '''Bad URLs are skipped, and don't keep the ports after them from being opened'''
         self.nodes = serial_node.discover(0, None, ports=['rfc2217://127.0.0.1:{}'.format(self.port),
@@ -329,6 +355,7 @@ class SocketNodeTest(unittest.TestCase):
                                   ('/dev/ttyACM97', (0, config, True), 'WARNING'), ('/dev/ttyACM97', (1, config, False), 'WARNING')):
             config.get_item.return_value = [port]
             with self.assertLogs(serial_node.logger, 'WARNING') as logs, \
+                    mock.patch.object(serial_node, 'is_onboard_uart_port', SerialPortInfo.is_onboard_uart_port), \
                     mock.patch.object(serial_node, 'port_present', return_value=False):
                 self.assertEqual(serial_node.discover(*args), [])
             self.assertEqual([rec.levelname for rec in logs.records], [level])

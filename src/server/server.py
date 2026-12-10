@@ -4172,7 +4172,7 @@ heartbeat_thread_function.last_port_check_time = monotonic()
 heartbeat_thread_function.last_lost_check_time = monotonic()
 SERIAL_PORT_CHECK_INTERVAL_SECS = 2.0
 LOST_PORT_CHECK_INTERVAL_SECS = 1.0
-LOST_PORT_WARN_SECS = 3.0  # time a node port is lost before warning
+LOST_PORT_WARN_SECS = 3.0  # time a node port is lost before warning and displaying zero RSSI
 
 @catchLogExceptionsWrapper
 def clock_check_thread_function():
@@ -4682,6 +4682,8 @@ def check_lost_serial_ports():
     changed_flag = False
     for port in list(lost_times):  # ports removed or reconnected
         if port_status.get(port, True):
+            if port in warned_ports and port in port_status and not rh_interface.is_port_restored(port):
+                continue  # reconnected, but node settings not yet restored
             lost_times.pop(port)
             if port in warned_ports:
                 warned_ports.discard(port)
@@ -4699,6 +4701,7 @@ def check_lost_serial_ports():
             logger.warning("Lost connection to node port '{}'{}; it may need to be reconnected".format(port, seats_str))
             messages.append(__("Lost connection to node port '{0}'{1}; it may need to be reconnected").format(port, seats_str))
     if changed_flag:
+        rh_interface.set_lost_ports(warned_ports)  # nodes on lost ports are displayed with zero RSSI
         update_missing_ports_message(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [], True)
     for message in messages:  # (sent only to browsers; no message event is triggered)
         SOCKET_IO.emit('priority_message', {'message': message, 'interrupt': False, 'admin_only': True})

@@ -144,6 +144,7 @@ class RHInterface(BaseHardwareInterface):
         self.update_thread = None      # Thread for running the main update loop
         self.fwupd_serial_obj = None   # serial object for in-app update of node firmware
         self.info_node_obj = None      # node object containing info (like node version, etc)
+        self.lost_ports = set()        # ports reported as lost; their nodes are displayed with zero RSSI
 
         self.intf_read_block_count = 0  # number of blocks read by all nodes
         self.intf_read_error_count = 0  # number of read errors for all nodes
@@ -219,6 +220,26 @@ class RHInterface(BaseHardwareInterface):
         nodes = list(self.nodes) + ([self.info_node_obj] if self.info_node_obj else [])
         return {node.serial.port: not getattr(node.serial, 'rh_reopen_pending', False) \
                 for node in nodes if getattr(node, 'serial', None)}
+
+    def get_heartbeat_json(self):
+        '''Returns the node data to display; a node on a port reported as lost has zero RSSI and is not crossing'''
+        json = BaseHardwareInterface.get_heartbeat_json(self)
+        for i, node in enumerate(self.nodes):
+            if i < len(json['current_rssi']) and getattr(getattr(node, 'serial', None), 'port', None) in self.lost_ports:
+                json['current_rssi'][i] = 0
+                json['crossing_flag'][i] = False
+        return json
+
+    def set_lost_ports(self, ports):
+        '''Sets the serial ports that are reported as lost'''
+        self.lost_ports = set(ports)
+
+    def is_port_restored(self, port):
+        '''Returns True if the given (open) serial port is ready for use: not being reopened, and with node
+           settings restored after a reconnect'''
+        nodes = [node for node in self.nodes if getattr(getattr(node, 'serial', None), 'port', None) == port]
+        return (not nodes) or any(not self._port_lost(node) and getattr(node.serial, 'rh_reopen_count', 0) == \
+                                  getattr(node, 'rh_restored_count', 0) for node in nodes)
 
     def _check_restore_node_settings(self, node):
         '''After a lost serial port was reopened (e.g. USB node re-plugged and thus reset),
