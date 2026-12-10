@@ -481,7 +481,7 @@ class SocketNodeTest(unittest.TestCase):
         conns = len(self.fake.conns)
         status = intf.get_serial_port_status(port_present_fn=SerialPortInfo.port_present)
         listing = SerialPortInfo.list_serial_ports([self.url], intf.get_open_serial_ports())
-        self.assertEqual([p['access'] for p in listing['ports'] if p['device'] == self.url], ['ok'])
+        self.assertEqual([p['description'] for p in listing['ports'] if p['device'] == self.url], ['Network node'])
         self.assertEqual(status[self.url]['nodes'], [1, 2])
         time.sleep(0.2)
         self.assertEqual(len(self.fake.conns), conns)

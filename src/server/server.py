@@ -3271,7 +3271,6 @@ def on_set_config(data):
         return {'attempted': serial_ports_result['attempted'], 'failed': serial_ports_result['failed'],
                 'restart_ports': serial_ports_result.get('restart_ports', []),
                 'esp32_ports': serial_ports_result.get('esp32_ports', []),
-                'denied_ports': serial_ports_result.get('denied_ports', []),
                 'denied_msgs': serial_ports_result.get('denied_msgs', []),
                 'error': serial_ports_result.get('error', False)}
 
@@ -3309,8 +3308,10 @@ def on_setup_esp32_fwupd_port(data):
 def getPortAccessDeniedMsg(port):
     import util.SerialPortInfo as SerialPortInfo
     info = SerialPortInfo.port_access_denied_info(port)
-    if not info:
+    if info is None:
         return None
+    if not info:  # adding the user to a group would not give access
+        return __("Permission denied for serial port {0}").format(port)
     return __("Permission denied for serial port {0}; add the server user ({1}) to the '{2}' group (for example: sudo usermod -aG {2} {1}), then log out and back in and restart the server").\
                 format(port, info['user'], info['group'])
 
@@ -4870,18 +4871,19 @@ def apply_serial_ports_change(old_ports, new_ports):
         else:
             check_serial_ports_appeared.seen_present.add(port)
     # failed ports that the server process lacks permission to open
-    denied_msgs = {}
+    denied_ports = []
+    denied_msgs = []
     for port in failed_ports:
         msg = getPortAccessDeniedMsg(port)
         if msg:
             logger.warning(msg)
-            denied_msgs[port] = msg
+            denied_ports.append(port)
+            denied_msgs.append(msg)
     # failed ports on ESP32 modules (without timer firmware) can be set up for firmware update
-    esp32_ports = [port for port in failed_ports if port not in denied_msgs and \
+    esp32_ports = [port for port in failed_ports if port not in denied_ports and \
                    Esp32Fwupd.is_module_port(port)]
     return {'restart': False, 'attempted': added_ports + dup_ports, 'failed': failed_ports + dup_ports,
-            'esp32_ports': esp32_ports, 'denied_ports': list(denied_msgs.keys()),
-            'denied_msgs': list(denied_msgs.values())}
+            'esp32_ports': esp32_ports, 'denied_msgs': denied_msgs}
 
 # Create and save server/node information
 def buildServerInfo():

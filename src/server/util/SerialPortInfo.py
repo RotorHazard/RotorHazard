@@ -2,8 +2,7 @@
 Serial-port discovery for the "List Ports" function on the Advanced Settings page.
 
 Lists the serial ports visible to the server process on Linux, macOS and Windows,
-together with stable alias names (e.g. /dev/serial/by-id/... on Linux) and an
-access check so operators can spot permission problems.
+together with stable alias names (e.g. /dev/serial/by-id/... on Linux).
 
 Ports are never opened here: opening a port toggles DTR on many USB-serial
 adapters, which resets Arduino-based nodes.
@@ -79,61 +78,28 @@ def _collect_posix_aliases():
     return aliases
 
 
-def _posix_access_info(device):
-    info = {'access': 'unknown'}
-    try:
-        import stat
-        st = os.stat(device)
-        info['mode'] = stat.filemode(st.st_mode)
-        try:
-            import pwd
-            info['owner'] = pwd.getpwuid(st.st_uid).pw_name
-        except Exception:
-            info['owner'] = str(st.st_uid)
-        try:
-            import grp
-            info['group'] = grp.getgrgid(st.st_gid).gr_name
-        except Exception:
-            info['group'] = str(st.st_gid)
-        info['access'] = 'ok' if os.access(device, os.R_OK | os.W_OK) else 'denied'
-    except FileNotFoundError:
-        info['access'] = 'missing'
-    except Exception as ex:
-        info['access_error'] = str(ex)
-    return info
-
-
 def port_access_denied_info(port):
-    '''Returns a dict with 'user' (of the server process) and 'group' (of the port) if the given existing
-       serial port is not readable and writable by the server process (POSIX only), else None'''
+    '''Returns None unless the given serial port exists and is not readable and writable by the server process
+       (POSIX only); if so, returns a dict with 'user' (of the server process) and 'group' (of the port)
+       if adding the user to the group would give access, else an empty dict'''
     if IS_WINDOWS or not port:
         return None
-    info = _posix_access_info(str(port).strip())
-    if info.get('access') != 'denied':
-        return None
-    return {'user': _process_info().get('user'), 'group': info.get('group')}
-
-
-def _process_info():
-    info = {'platform': sys.platform}
+    port = str(port).strip()
     try:
-        if IS_WINDOWS:
-            import getpass
-            info['user'] = getpass.getuser()
-        else:
-            import pwd
-            import grp
-            info['user'] = pwd.getpwuid(os.geteuid()).pw_name
-            names = []
-            for gid in sorted(set(os.getgroups() + [os.getegid()])):
-                try:
-                    names.append(grp.getgrgid(gid).gr_name)
-                except Exception:
-                    names.append(str(gid))
-            info['groups'] = names
+        st = os.stat(port)
+    except OSError:
+        return None
+    if os.access(port, os.R_OK | os.W_OK):
+        return None
+    try:
+        import pwd
+        import grp
+        # group has read/write access, is not 'root', and does not already include the server process
+        if st.st_mode & 0o060 == 0o060 and st.st_gid != 0 and st.st_gid not in os.getgroups() + [os.getegid()]:
+            return {'user': pwd.getpwuid(os.geteuid()).pw_name, 'group': grp.getgrgid(st.st_gid).gr_name}
     except Exception as ex:
-        logger.debug("Unable to determine process user/groups: {}".format(ex))
-    return info
+        logger.debug("Unable to determine user/group for serial port '{}': {}".format(port, ex))
+    return {}
 
 
 ESPRESSIF_USB_VID = 0x303A
@@ -250,16 +216,16 @@ def list_serial_ports(configured_ports=None, open_ports=None):
     '''
     'open_ports' is {port: connected flag} for the ports in use; network ports among them are not probed.
     Returns a dict describing the serial ports available to this process:
-      platform, user, groups (POSIX), pyserial (bool), ports (list), configured_missing (list)
+      pyserial (bool), ports (list), configured_missing (list)
     Each port entry: device, recommended, aliases, description, hwid, manufacturer,
-      product, serial_number, vid, pid, location, access, owner, group, mode, configured
+      product, serial_number, vid, pid, location, configured
     '''
     configured_ports = [p for p in (configured_ports or []) if p]
     configured_keys = {_norm_key(p): p for p in configured_ports}
 
     open_keys = {_norm_key(p): connected for p, connected in (open_ports or {}).items()}
 
-    result = _process_info()
+    result = {}
     port_infos = _comports_with_recheck()
     result['pyserial'] = port_infos is not None
     port_infos = port_infos or []
@@ -295,15 +261,12 @@ def list_serial_ports(configured_ports=None, open_ports=None):
             entry['vid'] = '{:04X}'.format(vid) if vid is not None else None
             entry['pid'] = '{:04X}'.format(pid) if pid is not None else None
 
-        if IS_WINDOWS:
-            entry['access'] = 'unknown'
-        else:
+        if not IS_WINDOWS:
             entry['aliases'] = list(aliases.get(key, []))
             if IS_MACOS and os.path.basename(device).startswith('cu.'):
                 tty_twin = os.path.join(os.path.dirname(device), 'tty.' + os.path.basename(device)[3:])
                 if os.path.exists(tty_twin):
                     entry['aliases'].append(tty_twin)
-            entry.update(_posix_access_info(device))
 
         # recommended name: by-id alias when the device has a serial number, then by-path,
         # then by-id, then /dev/serialN (Raspberry Pi), else device
@@ -360,7 +323,6 @@ def list_serial_ports(configured_ports=None, open_ports=None):
                 'vid': None,
                 'pid': None,
                 'location': None,
-                'access': 'ok' if present else 'missing',
                 'recommended': cfg,
                 'configured': cfg,
             })
