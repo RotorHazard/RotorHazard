@@ -457,8 +457,6 @@
 			}
 
 			$('<div class="table-wrap">').append(table).appendTo(result_el);
-			result_el.append($('<p class="desc">').text(
-				__('Note') + ': ' + __('"Add" uses the most stable name available. On Linux, a "/dev/serial/by-id/..." name is used for adapters with a serial number and follows the adapter to any USB port; otherwise a "/dev/serial/by-path/..." name is used, which stays the same only while the adapter is plugged into the same USB port.')));
 		}
 
 		$(document).on('click', '#serial-port-list-btn', function () {
