@@ -374,30 +374,6 @@
 			});
 		}
 
-		function serial_port_access_text(port, msg) {
-			if (port.access == 'ok') {
-				return __('OK');
-			}
-			if (port.access == 'denied') {
-				var text = __('No access');
-				if (port.owner || port.group) {
-					text += ` (${port.owner}:${port.group} ${port.mode || ''})`;
-				}
-				if (port.group && msg.groups && msg.groups.indexOf(port.group) == -1 && msg.user) {
-					text += ' – ' + __('Add user "{0}" to group "{1}", then log in again or reboot')
-						.replace('{0}', msg.user).replace('{1}', port.group);
-				}
-				return text;
-			}
-			if (port.access == 'missing') {
-				return __('Not found');
-			}
-			if (port.access_error) {
-				return __('Unknown') + ' (' + port.access_error + ')';
-			}
-			return __('Unknown');
-		}
-
 		function display_serial_port_list(msg) {
 			var result_el = $('#serial-port-list-result').empty();
 			var status_el = $('#serial-port-list-status');
@@ -435,16 +411,12 @@
 				return;
 			}
 
-			var show_access = !(msg.platform && msg.platform.indexOf('win') == 0);
 			var table = $('<table class="serial-port-list-table">');
 			var header = $('<tr>')
 				.append($('<th>').text(__('Port')))
 				.append($('<th>').text(__('Aliases')))
 				.append($('<th>').text(__('Description')))
 				.appendTo(table);
-			if (show_access) {
-				header.append($('<th>').text(__('Access')));
-			}
 			header.append($('<th>').append($('<span class="screen-reader-text">').text(__('Actions'))));
 
 			for (var i in msg.ports) {
@@ -471,13 +443,6 @@
 					desc_cell.addClass('serial-port-details').attr('title', details.join('\n'));
 				}
 
-				if (show_access) {
-					$('<td>')
-						.addClass('serial-port-access-' + port.access)
-						.text(serial_port_access_text(port, msg))
-						.appendTo(row);
-				}
-
 				var action_cell = $('<td>').appendTo(row);
 				if (port.configured) {
 					action_cell.text(__('Configured'));
@@ -493,8 +458,7 @@
 
 			$('<div class="table-wrap">').append(table).appendTo(result_el);
 			result_el.append($('<p class="desc">').text(
-				__('Note') + ': ' + __('"Add" uses the most stable name available. On Linux, a "/dev/serial/by-id/..." name is used for adapters with a serial number and follows the adapter to any USB port; otherwise a "/dev/serial/by-path/..." name is used, which stays the same only while the adapter is plugged into the same USB port.') +
-				(msg.user ? ' ' + __('Server process user') + ': ' + msg.user : '')));
+				__('Note') + ': ' + __('"Add" uses the most stable name available. On Linux, a "/dev/serial/by-id/..." name is used for adapters with a serial number and follows the adapter to any USB port; otherwise a "/dev/serial/by-path/..." name is used, which stays the same only while the adapter is plugged into the same USB port.')));
 		}
 
 		$(document).on('click', '#serial-port-list-btn', function () {

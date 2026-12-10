@@ -665,11 +665,6 @@ dialog > button {
 	overflow-wrap: anywhere;
 }
 
-.serial-port-access-ok {
-	color: hsl(120, 60%, 30%);
-}
-
-.serial-port-access-denied,
 .serial-port-list-warning {
 	color: hsl(0, 70%, 50%);
 }

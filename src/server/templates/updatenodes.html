@@ -118,9 +118,11 @@
 		// connects to the given port and selects it if a node board (ESP32 or S32_BPill) is validated there
 		function select_fwupd_port(port) {
 			var connecting_msg = show_serial_port_popup(__('Connecting to serial port {0}...').replace('{0}', port));
-			socket.emit('select_fwupd_port', {port: port}, function (result) {
+			emit_serial_port_request('select_fwupd_port', {port: port}, function (result, lost_flag) {
 				close_serial_port_popup(connecting_msg);
-				if (result && result.ok) {
+				if (lost_flag) {
+					show_serial_port_popup(__('The connection to the server was lost. Reload the page to see whether the port was selected.'));
+				} else if (result && result.ok) {
 					if (src_file_user_flag) {
 						try {
 							sessionStorage.setItem(SRC_FILE_STORE_KEY, $('#src_file_str').val());

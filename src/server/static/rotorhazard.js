@@ -1651,9 +1651,30 @@ function close_serial_port_popup(popup_el) {
 	}
 }
 
+// sends a request that connects to a serial port, then calls 'reply_fn(result, lost_flag)' with the reply; if the
+//  server connection is lost meanwhile (so no reply will arrive) then 'lost_flag' is true
+function emit_serial_port_request(name, data, reply_fn) {
+	var done_flag = false;
+	function finish(result, lost_flag) {
+		if (!done_flag) {
+			done_flag = true;
+			socket.off('disconnect', on_disconnect);
+			reply_fn(result, lost_flag);
+		}
+	}
+	function on_disconnect() {
+		finish(null, true);
+	}
+	socket.on('disconnect', on_disconnect);
+	socket.emit(name, data, function (result) {
+		finish(result, false);
+	});
+}
+
 // saves the given serial-ports list; for added ports a popup is shown while connecting and then the outcome
-//  (an ESP32 module without timer firmware is offered for flash-update); 'done_fn(result)' is called when finished
-function save_serial_ports_config(values, added, done_fn) {
+//  (an ESP32 module without timer firmware is offered for flash-update); 'done_fn(result)' is called when finished;
+//  if 'add_flag' then the given ports are added to the configured ones
+function save_serial_ports_config(values, added, done_fn, add_flag) {
 	var connecting_msg = null;
 	if (added.length) {
 		connecting_msg = show_serial_port_popup(
@@ -1662,25 +1683,30 @@ function save_serial_ports_config(values, added, done_fn) {
 	var data = {
 		section: 'GENERAL',
 		key: 'SERIAL_PORTS',
-		value: values
+		value: values,
+		add_flag: !!add_flag
 	};
-	socket.emit('set_config', data, function (result) {
-		if (result && result.rejected == 'race') {
+	emit_serial_port_request('set_config', data, function (result, lost_flag) {
+		if (lost_flag) {
+			if (added.length) {
+				close_serial_port_popup(connecting_msg);
+				show_serial_port_popup(__('The connection to the server was lost. Check whether serial port {0} was added.').replace('{0}', added.join(', ')));
+			}
+		} else if (result && result.rejected == 'race') {
 			close_serial_port_popup(connecting_msg);
 			show_serial_port_popup(__('Serial ports cannot be added or removed while a race is running or not yet saved. Save or discard the race first, then try again.'));
 		} else if (added.length) {
 			close_serial_port_popup(connecting_msg);
 			var messages = [];
 			var esp32_ports = (result && result.esp32_ports) || [];
-			var denied_ports = (result && result.denied_ports) || [];
 			var failed_ports = ((result && result.failed) || []).filter(function (port) {
-				return esp32_ports.indexOf(port) == -1 && denied_ports.indexOf(port) == -1;
+				return esp32_ports.indexOf(port) == -1;
 			});
-			if (result && result.denied_msgs && result.denied_msgs.length) {
-				messages = messages.concat(result.denied_msgs);
-			}
 			if (failed_ports.length) {
 				messages.push(__('Unable to connect to a node on serial port {0}; the port was not added.').replace('{0}', failed_ports.join(', ')));
+			}
+			if (result && result.denied_msgs) {
+				messages = messages.concat(result.denied_msgs.map(function (msg) { return msg + '.'; }));
 			}
 			if (result && result.restart_ports && result.restart_ports.length) {
 				messages.push(__('Serial port {0} was added, but the server must be restarted to finish setting it up.').replace('{0}', result.restart_ports.join(', ')));
@@ -1830,7 +1856,7 @@ function show_select_nodes_popup() {
 	show_serial_port_list_popup(__('Select Nodes Port'), __('Add'), function (port) {
 		return port.configured ? __('Configured') : null;
 	}, function (port) {
-		save_serial_ports_config([port], [port]);
+		save_serial_ports_config([port], [port], null, true);
 	});
 }
 

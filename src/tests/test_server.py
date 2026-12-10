@@ -423,6 +423,133 @@ class ServerTest(unittest.TestCase):
         with self.assertLogs('RHRace', level='WARNING'):
             server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
 
+    # Missing node ports
+
+    def _check_missing_ports(self, ports, present, s32_flag=False):
+        import util.SerialPortInfo as SerialPortInfo
+        intf = mock.Mock()
+        intf.get_serial_port_names.return_value = set()
+        with mock.patch.object(server.RaceContext.interface, 'get_rh_interface', return_value=intf), \
+                mock.patch.object(server.RHUtils, 'is_S32_BPill_board', return_value=s32_flag), \
+                mock.patch.object(SerialPortInfo, '_port_present_now', side_effect=lambda port: port in present), \
+                mock.patch.object(server, 'ESP32_PORT_WAIT_SECS', 0):
+            return server.check_missing_serial_ports(ports)
+
+    def test_missing_port_warning(self):
+        rhui = server.RaceContext.rhui
+        self.addCleanup(rhui.clear_ui_message, 'node-port')
+        rhui.clear_ui_message('errors-logged')
+        with self.assertLogs(level='WARNING') as logs:
+            missing = self._check_missing_ports(['COM98', 'COM5', 'socket://10.0.0.5:2217'], ['COM5'])
+        self.assertEqual(missing, ['COM98', 'socket://10.0.0.5:2217'])
+        self.assertEqual([rec.levelname for rec in logs.records], ['WARNING', 'WARNING'])
+        msg = rhui.get_ui_server_messages_str()
+        self.assertIn('Ports COM98, socket://10.0.0.5:2217 cannot be accessed and may need to be reconnected', msg)
+        self.assertFalse(rhui.is_ui_message_set('errors-logged'))
+        # message goes away once all ports are present
+        self.assertEqual(self._check_missing_ports(['COM98'], ['COM98']), [])
+        self.assertFalse(rhui.is_ui_message_set('node-port'))
+
+    def test_missing_port_bpill(self):
+        rhui = server.RaceContext.rhui
+        self.addCleanup(rhui.clear_ui_message, 'node-port')
+        # port of the S32_BPill is not reported as missing
+        self.assertEqual(self._check_missing_ports(['/dev/serial0', '/dev/ttyAMA0'], [], s32_flag=True), [])
+        self.assertFalse(rhui.is_ui_message_set('node-port'))
+        # USB and network nodes on an S32_BPill timer are
+        self.assertEqual(self._check_missing_ports(['/dev/ttyAMA0', '/dev/ttyACM0', 'socket://10.0.0.5:2217'], \
+                                                   ['/dev/ttyAMA0'], s32_flag=True), ['/dev/ttyACM0', 'socket://10.0.0.5:2217'])
+        self.assertTrue(rhui.is_ui_message_set('node-port'))
+        # on-board port is reported if not an S32_BPill timer
+        self.assertEqual(self._check_missing_ports(['/dev/serial0'], []), ['/dev/serial0'])
+
+    def test_missing_port_select_nodes(self):
+        rhui = server.RaceContext.rhui
+        self.addCleanup(rhui.clear_ui_message, 'node-port')
+        with mock.patch.object(server.RaceContext.race, 'num_nodes', 0):
+            self._check_missing_ports(['COM98'], [])
+            self.assertIn('Port COM98 cannot be accessed and may need to be reconnected, or you may add nodes using the ' \
+                          '<a href="#" class="select-nodes-link">Select Nodes</a> function', rhui.get_ui_server_messages_str())
+        self._check_missing_ports(['COM98'], [])  # (there are other nodes)
+        self.assertNotIn('select-nodes-link', rhui.get_ui_server_messages_str())
+
+    def test_failed_port_not_reported_missing(self):
+        import util.SerialPortInfo as SerialPortInfo
+        rhui = server.RaceContext.rhui
+        self.addCleanup(rhui.clear_ui_message, 'node-port')
+        self.addCleanup(server.check_serial_ports_appeared.seen_present.discard, 'COM97')
+        self._check_missing_ports(['COM98'], [])
+        intf = mock.Mock(nodes=[])
+        intf.get_serial_port_names.return_value = set()
+        intf.add_serial_ports.return_value = []
+        with mock.patch.object(server.RaceContext.interface, 'get_rh_interface', return_value=intf), \
+                mock.patch.object(SerialPortInfo, '_port_present_now', return_value=False), \
+                mock.patch.object(server.Esp32Fwupd, 'is_module_port', return_value=False):
+            result = server.apply_serial_ports_change(['COM98'], ['COM98', 'COM97'])
+        self.assertEqual(result['failed'], ['COM97'])
+        self.assertIn('Port COM98 cannot', rhui.get_ui_server_messages_str())
+
+    def test_add_serial_port_keeps_configured(self):
+        config = server.RaceContext.serverconfig
+        result = {'restart': False, 'attempted': ['COM97'], 'failed': ['COM97']}
+        with mock.patch.dict(config.config['GENERAL'], {'SERIAL_PORTS': ['COM98']}), \
+                mock.patch.object(server, 'apply_serial_ports_change', return_value=result) as apply_mock:
+            self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM97'], 'add_flag': True})
+            apply_mock.assert_called_once()
+            self.assertEqual(list(apply_mock.call_args[0][0]), ['COM98'])
+            self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), ['COM98'])  # (port failed)
+            result['failed'] = []
+            self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM97'], 'add_flag': True})
+            self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), ['COM98', 'COM97'])
+
+    def test_lost_port_warning(self):
+        import util.SerialPortInfo as SerialPortInfo
+        rhui = server.RaceContext.rhui
+        check_fn = server.check_lost_serial_ports
+        self.addCleanup(rhui.clear_ui_message, 'node-port')
+        self.addCleanup(check_fn.lost_times.clear)
+        self.addCleanup(check_fn.warned_ports.clear)
+        intf = mock.Mock(nodes=[mock.Mock(index=idx, serial=mock.Mock(port='COM5')) for idx in range(8)])
+        intf.get_serial_port_names.return_value = {'COM5'}
+        def check(connected, now):
+            intf.get_open_serial_ports.return_value = {} if connected is None else {'COM5': connected}
+            self.client.get_received()  # clear
+            with mock.patch.object(server, 'monotonic', return_value=now):
+                check_fn()
+            return [resp['args'][0]['message'] for resp in self.client.get_received() if resp['name'] == 'priority_message']
+        with mock.patch.object(server.RaceContext.interface, 'get_rh_interface', return_value=intf), \
+                mock.patch.object(SerialPortInfo, '_port_present_now', return_value=False), \
+                mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SERIAL_PORTS': ['COM5']}):
+            self.assertEqual(check(True, 100), [])
+            # brief loss gives no warning
+            self.assertEqual(check(False, 101), [])
+            self.assertEqual(check(False, 103), [])
+            self.assertEqual(check(True, 104), [])
+            self.assertFalse(rhui.is_ui_message_set('node-port'))
+            intf.set_lost_ports.assert_not_called()
+            # longer loss gives one warning
+            self.assertEqual(check(False, 105), [])
+            with self.assertLogs(level='WARNING') as logs:
+                self.assertEqual(check(False, 108), ["Lost connection to node port 'COM5' (seats 1-8); it may need to be reconnected"])
+            self.assertEqual([rec.levelname for rec in logs.records], ['WARNING'])
+            self.assertEqual(check(False, 109), [])
+            self.assertIn('Port COM5 cannot be accessed and may need to be reconnected', rhui.get_ui_server_messages_str())
+            # reconnected, then settings restored
+            intf.is_port_restored.return_value = False
+            self.assertEqual(check(True, 110), [])
+            self.assertTrue(rhui.is_ui_message_set('node-port'))
+            intf.is_port_restored.return_value = True
+            self.assertEqual(check(True, 110), ["Node port 'COM5' reconnected"])
+            self.assertFalse(rhui.is_ui_message_set('node-port'))
+            self.assertEqual(intf.set_lost_ports.call_count, 2)  # (lost, reconnected)
+            # lost port removed from configuration
+            check(False, 111)
+            check(False, 115)
+            self.assertTrue(rhui.is_ui_message_set('node-port'))
+            server.RaceContext.serverconfig.config['GENERAL']['SERIAL_PORTS'] = []
+            self.assertEqual(check(None, 116), [])
+            self.assertFalse(rhui.is_ui_message_set('node-port'))
+
 # RHAPI
 
     def test_api_root(self):
