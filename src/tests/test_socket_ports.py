@@ -342,6 +342,64 @@ class SocketNodeTest(unittest.TestCase):
         intf.set_lost_ports([])
         self.assertEqual(shown(), ([50] * SEATS, [True] * SEATS))
 
+    def probe_fake_port(self, time_limit=2.0, **methods):
+        '''Probes a fake (non-node) port; returns the time taken and the longest time other greenlets were held up'''
+        defaults = {'open': lambda ser: setattr(ser, 'is_open', True), 'close': lambda ser: setattr(ser, 'is_open', False),
+                    'read': lambda ser, size=1: b'', 'write': lambda ser, data: len(data),
+                    'reset_input_buffer': lambda ser: None, 'reset_output_buffer': lambda ser: None}
+        defaults.update(methods)
+        gaps = []
+        def watch():
+            while True:
+                start = time.monotonic()
+                gevent.sleep(0.02)
+                gaps.append(time.monotonic() - start)
+        watcher = gevent.spawn(watch)
+        try:
+            with mock.patch.multiple(serial.Serial, **defaults), \
+                    mock.patch.multiple(serial_node, BOOTLOADER_CHILL_TIME=0.05, PROBE_TIME_LIMIT_SECS=time_limit, PROBE_IO_LIMIT_SECS=0.5,
+                                        PROBE_MIN_LIMIT_SECS=0.2, PROBE_OPEN_LIMIT_SECS=0.5):
+                start = time.monotonic()
+                self.assertEqual(serial_node.discover(0, None, ports=['nosuchport']), [])
+                return time.monotonic() - start, max(gaps)
+        finally:
+            watcher.kill()
+
+    def test_probe_not_a_node(self):
+        '''A device that is not a node doesn't hold up the server, or the probing of the port'''
+        sleep = time.sleep  # (not patched by gevent in this test)
+        calls = []
+        def slow_close(ser):
+            sleep(0.3)
+            ser.is_open = False
+        def count_open(ser):
+            calls.append(ser.baudrate)
+            ser.is_open = True
+        total, held = self.probe_fake_port(20.0, open=count_open)  # never answers
+        self.assertEqual(calls, [115200, 115200, 921600, 921600] * 2)
+        self.assertLess(held, 0.25)
+        for methods in ({'close': slow_close},  # slow close (time limit reached)
+                        {'open': lambda ser: sleep(3)},  # calls that don't return
+                        {'close': lambda ser: sleep(3)}) + \
+                       (({'read': lambda ser, size=1: sleep(3)}, {'write': lambda ser, data: sleep(3)}) if os.name == 'nt' else ()):
+            total, held = self.probe_fake_port(**methods)
+            self.assertLess(total, 4.0)
+            self.assertLess(held, 0.25)
+        # output that was not sent is discarded
+        discards = []
+        self.probe_fake_port(reset_output_buffer=lambda ser: discards.append(ser.is_open))
+        self.assertGreater(len(discards), 0)
+        self.assertTrue(all(discards))
+
+    def test_probe_end(self):
+        '''After a node is found its port is used normally'''
+        ser = serial_node.new_port_obj('nosuchport', 115200, time.monotonic() + 5)
+        ser.end_probe()
+        with mock.patch.object(serial.Serial, 'read', lambda ser, size: threading.get_ident()):
+            self.assertEqual(ser.read(1), threading.get_ident())
+        nodes = self.discover()
+        self.assertTrue(all(node.io_lock is serial_node.node_io_rlock_obj for node in nodes))
+
     def test_unsupported_urls(self):
         '''Bad URLs are skipped, and don't keep the ports after them from being opened'''
         self.nodes = serial_node.discover(0, None, ports=['rfc2217://127.0.0.1:{}'.format(self.port),
