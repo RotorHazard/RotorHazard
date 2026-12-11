@@ -173,7 +173,7 @@ Register a UI panel and assign it to a page. Returns all panels as `list[UIPanel
 - `name` (string): Internal identifier for this panel
 - `label` (string): Text used as visible panel header
 - `page` (string): Page to add panel to; one of "format", "marshal", "results", "run", "settings", "streams"
-- `order` _optional_ (int): Position on the page among its own panels, which have the base orders listed below; the panel is shown before the first page panel with a higher `order`, so `150` puts it between the panels at `100` and `200`. A panel with the same `order` as a page panel goes after it, and plugin panels with the same `order` appear in the order they were registered. With `None`, the panel goes after all of the page's panels (default: `None`)
+- `order` _optional_ (int): Position on the page among its own panels, which have the base orders listed below; the panel is shown before the first page panel with a higher `order`, so `150` puts it between the panels at `100` and `200`. A panel with the same `order` as a page panel goes after it, and plugin panels with the same `order` appear in the order they were registered. With `None`, the panel goes after all of the page's panels (default: `None`). `0` is the same as `None`, as it was the default before `order` was supported; to put a panel first, use a value from 1 to 99
 - `open` _optional_ (boolean): Whether panel is open or closed (default: `False`)
 
 Base orders of each page's own panels (a panel that is not shown, such as LED Control without LEDs, keeps its place in the order):

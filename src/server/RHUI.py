@@ -246,6 +246,8 @@ class RHUI():
 
     # UI Panels
     def register_ui_panel(self, name, label, page, order=None, open = False,):
+        if order == 0:  # (the default before panel order was supported) goes after the page's own panels
+            order = None
         for idx, panel in enumerate(self._ui_panels):
             if panel.name == name:
                 self._ui_panels[idx] = UIPanel(name, label, page, order, open)
