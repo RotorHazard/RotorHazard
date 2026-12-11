@@ -502,6 +502,31 @@ class ServerTest(unittest.TestCase):
             self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM97'], 'add_flag': True})
             self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), ['COM98', 'COM97'])
 
+    def test_overlapping_serial_port_changes(self):
+        config = server.RaceContext.serverconfig
+        gen_config = config.config['GENERAL']
+        result = {'restart': False, 'attempted': [], 'failed': []}
+        def set_ports(value, add_flag=False):
+            server.on_set_config.__wrapped__({'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': value, 'add_flag': add_flag})
+        def slow_apply(old_ports, new_ports):
+            calls.append((list(old_ports), list(new_ports)))
+            gevent.sleep(0.1)  # (connecting to the port)
+            return dict(result)
+        # (configured ports, first change, second change, resulting ports)
+        for start, first, second, expected in (
+                ([], (['COM5'], True), (['COM6'], True), ['COM5', 'COM6']),  # two adds via Select Nodes
+                (['COM4'], (['COM4', 'COM5'],), (['COM4', 'COM6'],), ['COM4', 'COM5', 'COM6']),  # via Advanced Settings
+                (['COM4'], (['COM4', 'COM5'],), ([],), ['COM5']),  # add, then remove another
+                (['COM4'], (['COM5', 'COM4'],), (['COM6', 'COM4'],), ['COM5', 'COM4', 'COM6'])):
+            calls = []
+            with mock.patch.dict(gen_config, {'SERIAL_PORTS': start}), \
+                    mock.patch.object(server, 'apply_serial_ports_change', slow_apply), mock.patch.object(config, 'save_config', mock.Mock(), create=True):
+                with server.APP.test_request_context('/'):
+                    jobs = [gevent.spawn(set_ports, *first), gevent.spawn(set_ports, *second)]
+                    gevent.joinall(jobs, raise_error=True)
+                self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), expected)
+                self.assertEqual(calls[1], (calls[0][1], expected))
+
     def test_lost_port_warning(self):
         import util.SerialPortInfo as SerialPortInfo
         rhui = server.RaceContext.rhui

@@ -3206,6 +3206,30 @@ def on_set_option(data):
         'value': data['value'],
         })
 
+# applies and saves the serial ports in 'data'; returns the result of 'apply_serial_ports_change()'
+def set_serial_ports_config(old_serial_ports, data):
+    try:
+        serial_ports_result = apply_serial_ports_change(old_serial_ports, data['value'])
+    except Exception:
+        logger.exception("Error applying serial-ports change")
+        # an added port that was not opened is handled as a failure; one that was opened is kept and needs a restart
+        added_ports = [port for port in data['value'] if port not in old_serial_ports]
+        rh_interface = RaceContext.interface.get_rh_interface()
+        try:
+            open_ports = rh_interface.get_serial_port_names() if rh_interface else set()
+        except Exception:
+            open_ports = set()
+        opened_ports = [port for port in added_ports if port in open_ports]
+        removed_flag = any(port not in data['value'] for port in old_serial_ports)
+        serial_ports_result = {'restart': len(opened_ports) > 0 or len(added_ports) == 0 or removed_flag,
+                               'attempted': added_ports,
+                               'failed': [port for port in added_ports if port not in open_ports],
+                               'restart_ports': opened_ports, 'error': True}
+    if serial_ports_result['failed']:  # an added port that yielded no node is not put in the configuration
+        data['value'] = [port for port in data['value'] if port not in serial_ports_result['failed']]
+    RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
+    return serial_ports_result
+
 @SOCKET_IO.on('set_config')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
@@ -3226,27 +3250,15 @@ def on_set_config(data):
         RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
     serial_ports_result = None
     if serial_ports_flag:
-        try:
-            with SERIAL_PORTS_LOCK:
-                serial_ports_result = apply_serial_ports_change(old_serial_ports, data['value'])
-        except Exception:
-            logger.exception("Error applying serial-ports change")
-            # an added port that was not opened is handled as a failure; one that was opened is kept and needs a restart
-            added_ports = [port for port in data['value'] if port not in old_serial_ports]
-            rh_interface = RaceContext.interface.get_rh_interface()
-            try:
-                open_ports = rh_interface.get_serial_port_names() if rh_interface else set()
-            except Exception:
-                open_ports = set()
-            opened_ports = [port for port in added_ports if port in open_ports]
-            removed_flag = any(port not in data['value'] for port in old_serial_ports)
-            serial_ports_result = {'restart': len(opened_ports) > 0 or len(added_ports) == 0 or removed_flag,
-                                   'attempted': added_ports,
-                                   'failed': [port for port in added_ports if port not in open_ports],
-                                   'restart_ports': opened_ports, 'error': True}
-        if serial_ports_result['failed']:  # an added port that yielded no node is not put in the configuration
-            data['value'] = [port for port in data['value'] if port not in serial_ports_result['failed']]
-        RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
+        with SERIAL_PORTS_LOCK:
+            # if the ports were changed while waiting (by another request) then make the requested change to the current ports
+            current_ports = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
+            if current_ports != old_serial_ports:
+                removed_ports = [port for port in old_serial_ports if port not in data['value']]
+                data['value'] = [port for port in current_ports if port not in removed_ports] + \
+                                [port for port in data['value'] if port not in old_serial_ports and port not in current_ports]
+                old_serial_ports = current_ports
+            serial_ports_result = set_serial_ports_config(old_serial_ports, data)
         if serial_ports_result['restart']:
             RaceContext.serverstate.set_restart_required()
     if data['section'] == 'GENERAL' and data['key'] == 'ADMIN_SOCKET_AUTH':
