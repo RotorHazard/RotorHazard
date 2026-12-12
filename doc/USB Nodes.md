@@ -28,6 +28,10 @@ On a Windows computer, an attached USB node will be referenced with a serial por
 
 The RotorHazard node code will need to be uploaded (flashed) to the Arduino using [the "standard" method](https://github.com/RotorHazard/RotorHazard/blob/main/src/node/readme_Arduino.md) (via the Arduino IDE). The NODE_NUMBER value (in "src/node/config.h") is ignored for USB nodes; it can be left at 0.
 
+#### ESP32-C5 Nodes
+
+An ESP32-C5 module running Widscan58 firmware may be connected via USB as an 8-node receiver -- see [doc/ESP32-C5 Nodes.md](ESP32-C5%20Nodes.md).
+
 #### Network Nodes
 
 Nodes may also be connected over the network, through a TCP-to-serial bridge -- see [doc/Network Nodes.md](Network%20Nodes.md).
@@ -37,6 +41,7 @@ Nodes may also be connected over the network, through a TCP-to-serial bridge -- 
 -----------------------------
 
 See Also:  
+[doc/ESP32-C5 Nodes.md](ESP32-C5%20Nodes.md)  
 [doc/Network Nodes.md](Network%20Nodes.md)  
 [doc/Hardware Setup.md](Hardware%20Setup.md)  
 [doc/Software Setup.md](Software%20Setup.md)  

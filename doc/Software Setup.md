@@ -308,7 +308,7 @@ For the S32_BPill board, the recommended method for installing the currently-rel
 The "dtoverlay=miniuart-bt" line needs to have been added to the 'boot' _config.txt_ file for the flash-update to succeed (see instructions above).<br>
 Note that the flash-update steps described in '[src/node/readme_S32_BPill.md](../src/node/readme_S32_BPill.md)' are for developers who wish to build the S32_BPill node firmware from the source code.
 
-ESP32-C5 based nodes ([Widscan58](https://github.com/CapnBry/widscan58) or [FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK) firmware), connected via USB, may also be flash-updated using the `Update Nodes` button.
+ESP32-C5 based nodes ([Widscan58](https://github.com/CapnBry/widscan58) or [FPVGate C5MK](https://github.com/LouisHitchcock/FPVGateC5MK) firmware), connected via USB, may also be flash-updated using the `Update Nodes` button. See [doc/ESP32-C5 Nodes.md](ESP32-C5%20Nodes.md) for more information.
 
 The node-code version may be viewed in the Server Log, and via the "About RotorHazard" item in the drop-down menu.
 
@@ -585,6 +585,7 @@ When troubleshooting, another place to check for error messages is the system lo
 See Also:<br/>
 [doc/Hardware Setup.md](Hardware%20Setup.md)<br/>
 [doc/USB Nodes.md](USB%20Nodes.md)<br/>
+[doc/ESP32-C5 Nodes.md](ESP32-C5%20Nodes.md)<br/>
 [doc/Network Nodes.md](Network%20Nodes.md)<br/>
 [doc/User Guide.md](User%20Guide.md)<br/>
 [Build Resources (PCB, etc) &#10132;&#xFE0E;](https://github.com/RotorHazard/RotorHazard/tree/main/resources/README.md)
