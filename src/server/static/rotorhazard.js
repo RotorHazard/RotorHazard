@@ -1763,7 +1763,7 @@ function confirm_esp32_flash_update(port) {
 //  by 'skip_fn(port)' (which returns the text to show instead, or null), and an entry field for a port address
 //  with the same button; 'select_fn(port)' is called on click
 function show_serial_port_list_popup(title, button_text, skip_fn, select_fn) {
-	var popup_el = $('<div class="priority-message-interrupt popup serial-port-list-popup">');
+	var popup_el = $('<div class="popup serial-port-list-popup">');
 	popup_el.append($('<h2>').text(title));
 	var content_el = $('<div class="popup-content">').appendTo(popup_el);
 	var list_el = $('<div>').appendTo(content_el);
