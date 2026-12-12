@@ -52,7 +52,7 @@ When an *event* is *triggered*, all registered *handlers* are run. *Events* may 
 
 Register a *handler* using the `.on()` function, usually within your `initialize()` function.
 
-Handlers are given a `name` during registration. One handler with each `name` can be registered per *event*; registering with the same `name` and `event` multiple times will cause handlers to be overridden. Providing a `name` is not needed in most circumstances, as one will be automatically generated if not provided. If multiple *handlers* need bound to the same `event` in one plugin, separate `name`s are required.
+Handlers are given a `name` during registration. One handler with each `name` can be registered per *event*; registering with the same `name` and `event` multiple times will cause handlers to be overridden. Providing a `name` is not needed in most circumstances, as one will be automatically generated if not provided. If multiple *handlers* need to be bound to the same `event` in one plugin, separate `name`s are required.
 
 *Events* are registered with a *priority* that determines the order handlers are run, lower numbers first. Priorities < 100 are executed synchronously, blocking other code from executing until they finish. Priorities >= 100 are executed asynchronously, allowing the timer to continue running other code. Handlers should generally be run asynchronously, except initial registrations. **Python's `gevents` are not true threads, so code running asynchronously must call `gevent.idle` or `gevent.sleep` at frequent intervals to allow other parts of the server to execute.**
 
@@ -806,7 +806,7 @@ Delete all race classes. No return value.
 
 
 ### Race Formats
-Race formats are profiles of properties used to define parameters of individual races. Every race has an assigned format. A race formats may be assigned to a race class, which forces RotorHazard to switch to that formatwhen running races within the class.
+Race formats are profiles of properties used to define parameters of individual races. Every race has an assigned format. A race format may be assigned to a race class, which forces RotorHazard to switch to that format when running races within the class.
 
 Race formats are represented with the `RaceFormat` class, which has the following properties:
 - `id` (int): Internal identifier
@@ -847,8 +847,8 @@ The following values are valid for `start_behavior`.
 **Notice:** The race format specification is expected to be modified in future versions. Please consider this while developing plugins.
 - The type for `staging_delay_tones` may change to boolean.
 - The type for `unlimited_time` may change to boolean.
-- The type for `win_condition` may change to a members of dedicated class or become string-based for extensibility.
-- The type for `start_behavior` may change to a members of dedicated class.
+- The type for `win_condition` may change to a member of a dedicated class or become string-based for extensibility.
+- The type for `start_behavior` may change to a member of a dedicated class.
 
 #### db.raceformats
 _Read only_
@@ -933,8 +933,8 @@ Frequency sets are represented with the `Profiles` class, which has the followin
 - `f_ratio` (int): Unused legacy value
 
 `frequencies` can be JSON-unserialized (json.loads) to a dict:
-- `b`: list of band designations, ordered by seat number; values may string be null
-- `c`: list of band-channel designations, ordered by seat number; values may int be null
+- `b`: list of band designations, ordered by seat number; values may be string or None
+- `c`: list of band-channel designations, ordered by seat number; values may be int or None
 - `f`: list of frequencies, ordered by seat number; values are int
 
 `enter_ats` and `exit_ats` can be JSON-unserialized (json.loads) to a dict:
@@ -1184,7 +1184,7 @@ Laps are represented with the `SavedRaceLap` class, which has the following prop
 `Database.LapSource` describes the method used to enter a lap into the database:
 - `LapSource.REALTIME`: Lap added by (hardware) interface in real time
 - `LapSource.MANUAL`: Lap added manually by user in UI
-- `LapSource.RECALC`: Lap added after recalculation (marshaling) or RSSI data
+- `LapSource.RECALC`: Lap added after recalculation (marshaling) of RSSI data
 - `LapSource.AUTOMATIC`: Lap added by other automatic process
 - `LapSource.API`: Lap added by API (plugin)
 

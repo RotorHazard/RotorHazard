@@ -39,7 +39,7 @@ For the [RotorHazard PCB 1.2 board](../resources/PCB/README.md) use the LED OUT 
 
 See [WS2812b LED Support](Software%20Setup.md#ws2812b-led-support) under [doc/Software Setup.md](Software%20Setup.md).
 
-For direct wiring to the Pi: The pins in the green box is what were already used by the timer. The pins in the red box is where you connect the signal and ground from the ws2812b LEDs.  The LEDs will require a separate power source.
+For direct wiring to the Pi: The pins in the green box are those already used by the timer. The pins in the red box are where you connect the signal and ground from the ws2812b LEDs.  The LEDs will require a separate power source.
 
 ![led wiring](img/GPIO.jpg)
 

@@ -343,12 +343,12 @@ The installation of a real-time clock module allows the RotorHazard timer to mai
 
 Support for WS2812b LED strips (and panels) is provided by the Python library '[rpi-ws281x](https://github.com/rpi-ws281x/rpi-ws281x-python)', which is among the libraries installed via the `pip install -r requirements.txt` command. LED configuration is changed from the _Advanced Settings_ page.
 
-The `Count` value must be set to the Number of LED pixels connected. LEDs will not operate is this value is 0. The following items may also be configured:
+The `Count` value must be set to the Number of LED pixels connected. LEDs will not operate if this value is 0. The following items may also be configured:
 
 * `Panel Rows`: Number of rows in a multiline LED display panel. `Count` must be evenly divisible by this value.
 * `Panel Rotation`: Rotates panel images in 90° increments
 * `Panel Row Ordering`: Enables column inversion for even-numbered rows
-* `GPIO Number`: GPIO number which is connected to the pixels; this not the hardware pin index (default 10 uses SPI '/dev/spidev0.0')
+* `GPIO Number`: GPIO number which is connected to the pixels; this is not the hardware pin index (default 10 uses SPI '/dev/spidev0.0')
 * `Frequency (Hz)`: LED signal frequency in hertz (usually 800000)
 * `DMA`: DMA channel to use for generating signal (default 10)
 * `Inverted Control Signal`: Inverts the control signal for use with NPN transistor level shift
@@ -536,7 +536,7 @@ A database file may be loaded into the RotorHazard server via the "--viewdb" com
 ```
 python server.py --viewdb dbFileName.db [pagename] [browsercmd]
 ```
-The current server database is backed up and the specified one is loaded. If a 'pagename' value (i.e., "results") is given then a web browser is launched showing the RotorHazard web GUI at the specified page. If a 'browsercmd' value is given then that command is used to launch the web browser (for instance, a value of "C:\Program Files\Mozilla Firefox\firefox.exe" could be specified to launch the Firefox browser on a PC where is it installed but is not the default browser).
+The current server database is backed up and the specified one is loaded. If a 'pagename' value (i.e., "results") is given then a web browser is launched showing the RotorHazard web GUI at the specified page. If a 'browsercmd' value is given then that command is used to launch the web browser (for instance, a value of "C:\Program Files\Mozilla Firefox\firefox.exe" could be specified to launch the Firefox browser on a PC where it is installed but is not the default browser).
 
 The "--launchb" command-line argument can be specified to launch a web browser after the server starts up:
 ```

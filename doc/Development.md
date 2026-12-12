@@ -12,7 +12,7 @@ Keep pull requests focused on one thing only, since this makes it easier to merg
 
 If you need help with pull requests there are guides on GitHub here: [GitHub - Creating a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request)
 
-The main flow for a contributing is as follows:
+The main flow for contributing is as follows:
 
 1. Login to GitHub, go to the [RotorHazard repository](https://github.com/RotorHazard/RotorHazard) and press `fork`
 2. Then using the command line/terminal on your computer: `git clone <url to YOUR fork>`
