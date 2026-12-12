@@ -128,7 +128,7 @@ _Too many laps occur when **ExitAt** is too close to **EnterAt**, because laps e
 * Raise *EnterAt*, if possible
 * Lower *ExitAt*
 
-The *Minimum Lap Time* setting always keeps the first crossing and disards subsequent laps that occur too soon. In many instances, the second crossing is actually correct, such as when a pilot misses the gate and circles back to complete it. It is recommended to leave the *Minimum Lap Time* behavior at *Highlight* rather than *Discard* so that a race organizer can manually review each case.
+The *Minimum Lap Time* setting always keeps the first crossing and discards subsequent laps that occur too soon. In many instances, the second crossing is actually correct, such as when a pilot misses the gate and circles back to complete it. It is recommended to leave the *Minimum Lap Time* behavior at *Highlight* rather than *Discard* so that a race organizer can manually review each case.
 
 ### Laps take a long time to register
 ![Tuning Graph](img/Tuning%20Graph-09.svg)<br />

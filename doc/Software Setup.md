@@ -25,7 +25,7 @@ Once the server is setup and running, see the RotorHazard Race Timer [User Guide
 
 ### 1. Install the Raspberry Pi Operating System
 
-Note: Many of the setup commands below require that the Rasperry Pi has internet access.
+Note: Many of the setup commands below require that the Raspberry Pi has internet access.
 
 Install the Raspberry Pi OS, following the official instructions: https://www.raspberrypi.org/help
 
@@ -181,7 +181,7 @@ The data directory may contain:
 
 * Event database (`/database.db`)
 * Archived events and event database backups
-* Configurtaion file (`/config.json`)
+* Configuration file (`/config.json`)
 * Server logs (`/logs/`)
 * A public front-end–accessible directory (`/shared/`)
 * User-installed plugins (`/plugins/`) 
@@ -550,7 +550,7 @@ python server.py --launchb [pagename] [browsercmd]
 
 A "portable" version of the RotorHazard server, which can be useful for viewing database files on a Windows PC, may be found [here](http://www.rotorhazard.com/portable). To use it, download the "rhPortable...zip" file, unpack it into a local directory, and then drag-and-drop a database file onto the 'runRotorHazard' batch file. This will launch a local copy of the RotorHazard server, load the database file, and launch a web browser for viewing the GUI. Sample RotorHazard database files may be found [here](http://www.rotorhazard.com/dbsamples). The server can be terminated by entering Ctrl-C on its console window.
 
-(The "rhPortable...zip" file includes the needed Python support. The the 'runRotorHazardFF' batch file will attempt to launch the Firefox browser.)
+(The "rhPortable...zip" file includes the needed Python support. The 'runRotorHazardFF' batch file will attempt to launch the Firefox browser.)
 
 ----------------------------------------------------------------------------
 

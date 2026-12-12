@@ -200,7 +200,7 @@ _Win Condition_ determines how the timer calls out the winner of the race, the i
 
 __Team/Co-op Racing Mode__ provides access to racing modes in which pilots may compete together in groups. 
 
-__Team Racing__ allows groups of pilots to complete as teams. The team for each pilot may be set in the 'Pilots' section. Win conditions in team racing mode differ somewhat:
+__Team Racing__ allows groups of pilots to compete as teams. The team for each pilot may be set in the 'Pilots' section. Win conditions in team racing mode differ somewhat:
 * __Most Laps in Fastest Time__: Teams are judged on combined lap count of all members and how long it took to complete those laps.
 * __Most Laps Only__: Teams are judged on total combined lap count of all members.
 * __Most Laps Only with Overtime__: Teams are judged on total combined lap count of all members. If tied when time expires, the first team (of those tied) to add a lap becomes the winner.

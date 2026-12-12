@@ -65,7 +65,7 @@ Registers a *handler* to an *event*. This causes the code in the *handler* to be
 - `event` (Evt|string): triggering *event* for this *handler*
 - `handler_fn` (function): function to run when this event triggers
 - `default_args` _optional_ (dict): provides default arguments for the handler; these arguments will be overridden if the `Event` provides arguments with the same keys.
-- `priority` _optional_ (int): event priority, as detailed above; if not set, default priority is 75 (synchronous) for intial registrations and 200 (asynchronous) for all others
+- `priority` _optional_ (int): event priority, as detailed above; if not set, default priority is 75 (synchronous) for initial registrations and 200 (asynchronous) for all others
 - `unique` _optional_ (boolean): if set to `True`, this *handler*'s thread will not be cancelled by other *handlers* with the same `name`
 - `name` _optional_ (string): sets this handler's `name`; if left unset, the `name` is automatically generated from the module name of the plugin.
 
@@ -592,7 +592,7 @@ Heats are represented with the `Heat` class, which has the following properties:
 
 The sentinel value `RHUtils.HEAT_ID_NONE` should be used when no heat is defined.
 
-NOTE: Results should be accessed with the `db.heat_results` method and not by reading the `results` property directly. The `results` property is unreliable because results calulation is delayed to improve system performance. `db.heat_results` ensures the calculation is current, will return quickly from cache if possible, or will build it if necessary.
+NOTE: Results should be accessed with the `db.heat_results` method and not by reading the `results` property directly. The `results` property is unreliable because results calculation is delayed to improve system performance. `db.heat_results` ensures the calculation is current, will return quickly from cache if possible, or will build it if necessary.
 
 #### db.heats
 _Read only_
@@ -948,7 +948,7 @@ When a seat's frequency is a known channel but its band and channel are missing,
 
 **Notice:** The frequency set specification is expected to be modified in future versions. Please consider this while developing plugins.
 - Rename class
-- Siimplify serialization for `enter_ats`, `exit_ats`
+- Simplify serialization for `enter_ats`, `exit_ats`
 - Remove of unused `f_ratio`
 
 #### db.frequencysets
@@ -1001,7 +1001,7 @@ Saved races are represented with the `SavedRaceMeta` class, which has the follow
 - `results` (dict|None): Internal use only; see below
 - `_cache_status`: Internal use only
 
-NOTE: Results should be accessed with the `db.race_results` method and not by reading the `results` property directly. The `results` property is unreliable because results calulation is delayed to improve system performance. `db.race_results` ensures the calculation is current, will return quickly from cache if possible, or will build it if necessary.
+NOTE: Results should be accessed with the `db.race_results` method and not by reading the `results` property directly. The `results` property is unreliable because results calculation is delayed to improve system performance. `db.race_results` ensures the calculation is current, will return quickly from cache if possible, or will build it if necessary.
 
 #### db.races
 _Read only_
@@ -1443,7 +1443,7 @@ Returns list of attached VRx control devices.
 Shuts down VRx control system.
 
 #### vrxcontrol.devices_by_pilot(seat, pilot_id)
-List VRx control deviced connected with a specific pilot.
+List VRx control devices connected with a specific pilot.
 - `seat` (int): seat number
 - `pilot_id` (int): ID of pilot
 
@@ -1705,7 +1705,7 @@ Translate `text`. Returns translated `string`, or `text` if not possible.
 
 ## Hardware Interface
 
-View information provided by the harware interface layer.
+View information provided by the hardware interface layer.
 These methods are accessed via `RHAPI.interface` 
 
 ### All Properties and Methods
@@ -1881,7 +1881,7 @@ _Read only_
 System path to user data directory. Returns `string`.
 
 
-## Utilitites
+## Utilities
 
 Helper functions and utilities for data handling. 
 These methods are accessed via `RHAPI.utils` 

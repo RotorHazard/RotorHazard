@@ -61,7 +61,7 @@ Interfacing with *Events* is provided via [RHAPI](RHAPI.md#standard-events).
 
 *Points Methods* are functions that assign point values to pilot results when a race is completed. If a user assigns a points method to a race format, points will be displayed on the race and heat summary leaderboards. Points may also be used and displayed by *Class Ranking Methods*.
 
-*Points Methods* must be registered to be available in the UI. Access to registration is provided though the `register_fn` argument of the `Evt.POINTS_INITIALIZE` event. Pass a `RacePointsMethod` object to this method to register it.
+*Points Methods* must be registered to be available in the UI. Access to registration is provided through the `register_fn` argument of the `Evt.POINTS_INITIALIZE` event. Pass a `RacePointsMethod` object to this method to register it.
 
 For example, a points method might be registered with the following functions:
 ```
@@ -87,7 +87,7 @@ Provides metadata and function linkage for *points methods*.
 - `label` (string): user-facing text that appears in the RotorHazard frontend interface
 - `assign_fn` (function): function to run when points are calculated for a race
 - `default_args` _optional_ (dict): arguments passed to the `assign_fn` when run, unless overridden by local arguments
-- `settings` _optional_ (list\[UIField\]): A list of paramters to provide to the user; see [UI Fields](#ui-fields)
+- `settings` _optional_ (list\[UIField\]): A list of parameters to provide to the user; see [UI Fields](#ui-fields)
 - `name` _optional_ (string): internal identifier (auto-generated from `label` if not provided)
 
 The `assignFn` receives as arguments:
@@ -100,9 +100,9 @@ The `assignFn` receives as arguments:
 
 ### Class Ranking
 
-*Class Ranking Methods* are functions that output custom leaderboards to class results after races are completed. If a user assigns a ranking method to a class, the cooresponding leaderboard will be displayed as a "Class Ranking" panel.
+*Class Ranking Methods* are functions that output custom leaderboards to class results after races are completed. If a user assigns a ranking method to a class, the corresponding leaderboard will be displayed as a "Class Ranking" panel.
 
-*Class Ranking Methods* must be registered to be available in the UI. Access to registration is provided though the `register_fn` argument of the `Evt.CLASS_RANK_INITIALIZE` event. Pass a `RaceClassRankMethod` object to this method to register it.
+*Class Ranking Methods* must be registered to be available in the UI. Access to registration is provided through the `register_fn` argument of the `Evt.CLASS_RANK_INITIALIZE` event. Pass a `RaceClassRankMethod` object to this method to register it.
 
 For example, a class rank might be registered with the following functions:
 ```
@@ -128,7 +128,7 @@ Provides metadata and function linkage for *points methods*.
 - `label` (string): user-facing text that appears in the RotorHazard frontend interface
 - `rank_fn` (function): function to run when class leaderboards are calculated
 - `default_args` _optional_ (dict): arguments passed to the `rank_fn` when run, unless overridden by local arguments
-- `settings` _optional_ (list\[UIField\]): A list of paramters to provide to the user; see [UI Fields](#ui-fields)
+- `settings` _optional_ (list\[UIField\]): A list of parameters to provide to the user; see [UI Fields](#ui-fields)
 - `name` _optional_ (string): internal identifier (auto-generated from `label` if not provided)
 
 The `rank_fn` receives as arguments:
@@ -143,7 +143,7 @@ The `rank_fn` receives as arguments:
 
 - `position` (string): The rank for this row; not required to be unique or numeric
 - `pilot_id` (int): ID value for the pilot in this row 
-- `callsign` (string): callsing for the pilot in this row
+- `callsign` (string): callsign for the pilot in this row
 
 The row dicts may additionally contain any other keys the author deems necessary, but all rows in the table must maintain the same structure.
 
@@ -161,7 +161,7 @@ When displayed on the front-end, only `position`, `callsign` and fields listed i
 
 *Heat Generators* are functions that return a list of heats which are fed into a race class. When a user runs a generator, they choose a source for seeding and feed the results into an existing class or create a new class.
 
-*HeatGenerators* must be registered to be available in the UI. Access to registration is provided though the `register_fn` argument of the `Evt.HEAT_GENERATOR_INITIALIZE` event. Pass a `HeatGenerator` object to this method to register it.
+*HeatGenerators* must be registered to be available in the UI. Access to registration is provided through the `register_fn` argument of the `Evt.HEAT_GENERATOR_INITIALIZE` event. Pass a `HeatGenerator` object to this method to register it.
 
 For example, a heat generator might be registered with the following functions:
 ```
@@ -185,7 +185,7 @@ def initialize(rhapi):
 - `label` (string): user-facing text that appears in the RotorHazard frontend interface
 - `generator_fn` (function): function to run when generator is invoked
 - `default_args` _optional_ (dict): arguments passed to the `generator_fn` when run, unless overridden by local arguments
-- `settings` _optional_ (list\[UIField\]): A list of paramters to provide to the user; see [UI Fields](#ui-fields)
+- `settings` _optional_ (list\[UIField\]): A list of parameters to provide to the user; see [UI Fields](#ui-fields)
 - `name` _optional_ (string): internal identifier (auto-generated from `label` if not provided)
 
 The `generator_fn` receives as arguments:
@@ -246,7 +246,7 @@ The following heat plan is a double-advance ladder. Pilots ranked 3rd through 6t
 
 *Actions* are behaviors assigned to events by users from the server's UI. *Action effects* are assigned to and triggered by the *event* a user has configured within an *action*. All parameters of the selected *event* in the *action* become available to the *effect*.
 
-*Effects* must be registered to be available in the UI. Access to registration is provided though the `register_fn` argument of the `Evt.ACTIONS_INITIALIZE` event. Pass an `ActionEffect` object to this method to register it.
+*Effects* must be registered to be available in the UI. Access to registration is provided through the `register_fn` argument of the `Evt.ACTIONS_INITIALIZE` event. Pass an `ActionEffect` object to this method to register it.
 
 For example, an effect might be registered with the following functions:
 ```
@@ -271,7 +271,7 @@ Provides metadata and function linkage for *action effects*.
 
 - `label` (string): user-facing text that appears in the RotorHazard frontend interface
 - `effect_fn` (function): function to run when this effect is triggered
-- `fields` _optional_ (list\[UIField\]): A list of paramters to provide to the user; see [UI Fields](#ui-fields)
+- `fields` _optional_ (list\[UIField\]): A list of parameters to provide to the user; see [UI Fields](#ui-fields)
 - `name` _optional_ (string): internal identifier (auto-generated from `label` if not provided)
 
 Example:
@@ -293,7 +293,7 @@ ActionEffect(
 
 *LED Effects* are colors and patterns that may be displayed by an LED strip (or panel) attached to the server. *Effects* are assigned by users in the server's UI, and triggered by the server when appropriate. Most *effects* are triggered by *standard events*, but some (such as the "idle" states) are unique to the LED system and not broadcast elsewhere. All parameters of the *event* become available to the *LED Effect*.
 
-*Effects* must be registered to be available in the UI. Access to registration is provided though the `register_fn` argument of the `Evt.LED_INITIALIZE` event. Pass an `LEDEffect` object to this method to register it.
+*Effects* must be registered to be available in the UI. Access to registration is provided through the `register_fn` argument of the `Evt.LED_INITIALIZE` event. Pass an `LEDEffect` object to this method to register it.
 
 For example, an LED effect might be registered with the following functions:
 ```
@@ -374,7 +374,7 @@ Delay execution of LED effect code, similar to `time.sleep()`. Works asynchronou
 
 *Exporters* provide formatting of event data so it may be saved or sent elsewhere. A user may select and run an exporter from the UI, and will be provided with its contents in a file. Plugins may also trigger exports for their own purposes.
 
-*Exporters* must be registered before use. Access to registration is provided though the `register_fn` argument of the `Evt.DATA_EXPORT_INITIALIZE` event. Pass a `DataExporter` object to this method to register it.
+*Exporters* must be registered before use. Access to registration is provided through the `register_fn` argument of the `Evt.DATA_EXPORT_INITIALIZE` event. Pass a `DataExporter` object to this method to register it.
 
 For example, an exporter might be registered with the following functions:
 
@@ -421,7 +421,7 @@ The `formatter_fn` receives the output of the `assembler_fn`.
 
 *Importers* accept data and process it so that it can be added to the RH database. A user may select and run an importer from the UI, with a file selector as input. Plugins may also trigger imports for their own purposes.
 
-*Importers* must be registered before use. Access to registration is provided though the `register_fn` argument of the `Evt.DATA_IMPORT_INITIALIZE` event. Pass a `DataImporter` object to this method to register it.
+*Importers* must be registered before use. Access to registration is provided through the `register_fn` argument of the `Evt.DATA_IMPORT_INITIALIZE` event. Pass a `DataImporter` object to this method to register it.
 
 For example, an importer might be registered with the following functions:
 
@@ -453,7 +453,7 @@ When an importer is run, the `run_import` method is called, which collates defau
 - `label` (string): user-facing text that appears in the RotorHazard frontend interface
 - `import_fn` (function): function to run for formatting stage
 - `default_args` _optional_ (dict): arguments passed to the `import_fn` when run, unless overridden by local arguments
-- `settings` _optional_ (list\[UIField\]): A list of paramters to provide to the user; see [UI Fields](#ui-fields)
+- `settings` _optional_ (list\[UIField\]): A list of parameters to provide to the user; see [UI Fields](#ui-fields)
 - `name` _optional_ (string): internal identifier (auto-generated from `label` if not provided)
 
 The `import_fn` receives as arguments:
