@@ -11,7 +11,8 @@
 			literalMidWordUnderscores: true,
 			simpleLineBreaks: true
 		}),
-		md_output = converter.makeHtml({{ doc|tojson }})
+		// line-ending <br/> after text is removed, as 'simpleLineBreaks' adds a line break there
+		md_output = converter.makeHtml({{ doc|tojson }}.replace(/(\S)[ \t]*<br\s*\/?>[ \t]*(?=\r?\n)/gi, '$1'))
 		var output = $(md_output);
 
 		// internal link rerouting
@@ -20,6 +21,7 @@
 		var is_anchor = new RegExp('^#');
 		var is_mail = new RegExp('^mailto:');
 		var is_resources = new RegExp('\.\./resources/');
+		var is_image = /\.(jpe?g|png|gif|svg|webp)$/i;
 
 		output.find('a').each(function(){
 			var url = $(this)[0].href;
@@ -32,6 +34,8 @@
 						if (is_resources.test(url)) {
 							$(this).attr('href', 'https://github.com/RotorHazard/RotorHazard/tree/main/doc/' + $(this).attr('href'));
 							$(this).html($(this).html() + ' &#10132;&#xFE0E;');
+						} else if (is_image.test($(this)[0].pathname)) {
+							// link to image file is left as is (shown via 'img' route)
 						} else {
 							$(this).attr('href', '/docs?d=' + $(this).attr('href'));
 						}
