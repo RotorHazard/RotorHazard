@@ -157,6 +157,8 @@ DB_BKP_DIR_NAME = 'db_bkp'
 _DB_URI = 'sqlite:///' + os.path.join(DATA_DIR, DB_FILE_NAME)
 
 sys.path.append(PROGRAM_DIR + '/util')
+sys.path.append(PROGRAM_DIR + '/../interface')
+sys.path.append('/home/pi/RotorHazard/src/interface')  # Needed to run on startup
 
 APP = Flask(__name__, template_folder=PROGRAM_DIR+'/templates', static_folder=PROGRAM_DIR+'/static', static_url_path='/static')
 APP.app_context().push()
@@ -194,6 +196,7 @@ import util.stm32loader as stm32loader
 import util.esp32flasher as esp32flasher
 from util.esp32_fwupd import Esp32Fwupd, FWUPD_TYPE_ESP32, ESP32_PORT_WAIT_SECS
 import util.node_modules as node_modules
+import util.SerialPortInfo as SerialPortInfo
 from interface_mapper import InterfaceMapper, InterfaceType
 
 # Events manager
@@ -209,8 +212,6 @@ from util.plugin_installation import PluginInstallationManager
 # LED imports
 from led_event_manager import LEDEventManager, NoLEDManager, ClusterLEDManager, LEDEvent, Color, ColorVal, ColorPattern
 
-sys.path.append(PROGRAM_DIR + '/../interface')
-sys.path.append('/home/pi/RotorHazard/src/interface')  # Needed to run on startup
 
 from Plugins import search_modules  #pylint: disable=import-error
 from Sensors import Sensors  #pylint: disable=import-error
@@ -287,7 +288,6 @@ def setFwupdSelection(portStr, typeStr, versionStr=None, proctypeStr=None):
 
 # returns the serial port for node firmware update, or None if none is set or the port is not present
 def getFwupdPortStr():
-    import util.SerialPortInfo as SerialPortInfo
     portStr = RaceContext.interface.get_fwupd_serial_name()
     if portStr and not SerialPortInfo.port_present(portStr, FWUPD_PORT_WAIT_SECS):
         return None
@@ -3318,7 +3318,6 @@ def on_setup_esp32_fwupd_port(data):
 
 # returns a message for a serial port that the server process lacks permission to open (None if not so)
 def getPortAccessDeniedMsg(port):
-    import util.SerialPortInfo as SerialPortInfo
     info = SerialPortInfo.port_access_denied_info(port)
     if info is None:
         return None
@@ -3342,7 +3341,6 @@ def getFwupdTypeForProctype(proctypeStr):
 def on_select_fwupd_port(data):
     '''Selects the given serial port for node firmware update if a node board (ESP32 or S32_BPill) is
        validated there; returns (via ack callback) a dict with 'ok' (True if selected) and 'type' '''
-    import util.SerialPortInfo as SerialPortInfo
     port = data.get('port') if data else None
     rh_interface = RaceContext.interface.get_rh_interface()
     if not port or not rh_interface:
@@ -3461,7 +3459,6 @@ def on_set_node_module(data):
 @catchLogExceptionsWrapper
 def on_list_serial_ports(*args):
     '''Returns (via ack callback) the serial ports visible to the server process.'''
-    import util.SerialPortInfo as SerialPortInfo
     configured = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
     led_port = RaceContext.serverconfig.get_item('LED', 'SERIAL_CTRLR_PORT')
     if led_port:
@@ -3476,7 +3473,6 @@ def on_list_serial_ports(*args):
 def on_get_serial_port_status(*args):
     '''Returns (via ack callback) the connection state of each configured serial port:
        'connected', 'not_responding' or 'not_connected', plus the seat numbers of its nodes.'''
-    import util.SerialPortInfo as SerialPortInfo
     rh_interface = RaceContext.interface.get_rh_interface()
     open_status = rh_interface.get_serial_port_status(port_present_fn=SerialPortInfo.port_present) \
                   if rh_interface and hasattr(rh_interface, 'get_serial_port_status') else {}
@@ -3822,7 +3818,6 @@ def get_pilotrace(data):
 #  (non-operational), then adds the given firmware-update port to the configuration if no serial ports are
 #  configured and there are no nodes
 def configureFwupdPortIfNone(portStr):
-    import util.SerialPortInfo as SerialPortInfo
     if portStr and getFwupdSelection():
         rh_interface = RaceContext.interface.get_rh_interface()
         open_ports = rh_interface.get_serial_port_names() if rh_interface else set()
@@ -4629,7 +4624,6 @@ def noNodesFoundMsgStr():
 # returns which of the given node ports were lost, or have no node and are not present (a network port with no node
 #  is not present); the port of an S32_BPill (on-board UART) is only included if lost
 def get_missing_serial_ports(ports, wait_secs=0):
-    import util.SerialPortInfo as SerialPortInfo
     s32_flag = RHUtils.is_S32_BPill_board()
     rh_interface = RaceContext.interface.get_rh_interface()
     open_ports = rh_interface.get_serial_port_names() if hasattr(rh_interface, 'get_serial_port_names') else set()
@@ -4784,7 +4778,6 @@ check_serial_ports_appeared.seen_present = set()
 
 def present_unopened_serial_ports(include_url_ports=True):
     '''Returns the configured serial ports that exist but are not open (None if there is no RH interface)'''
-    import util.SerialPortInfo as SerialPortInfo
     rh_interface = RaceContext.interface.get_rh_interface()
     if not rh_interface or not hasattr(rh_interface, 'get_serial_port_names'):
         return None
@@ -4797,7 +4790,6 @@ def apply_serial_ports_change(old_ports, new_ports):
     '''Opens added and closes removed serial ports without a server restart; returns a dict with
        'restart' (True if restart is still needed), 'attempted' (added ports that were tried),
        'failed' (attempted ports that yielded no node) and 'esp32_ports' (failed ports on ESP32 modules)'''
-    import util.SerialPortInfo as SerialPortInfo
     old_ports = list(old_ports or [])
     new_ports = list(new_ports or [])
     configured_ports = new_ports
