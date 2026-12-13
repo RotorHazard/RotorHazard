@@ -28,5 +28,6 @@ Any bridge that forwards raw serial data over a TCP port may be used, for exampl
 
 See Also:  
 [doc/USB Nodes.md](USB%20Nodes.md)  
+[doc/ESP32-C5 Nodes.md](ESP32-C5%20Nodes.md)  
 [doc/Hardware Setup.md](Hardware%20Setup.md)  
 [doc/Software Setup.md](Software%20Setup.md)
