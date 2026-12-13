@@ -413,9 +413,11 @@ class SerialNode(Node):
                         self.handle_port_error(interface, err)
             return success
 
-    def send_text_command(self, interface, line_str, timeout_secs=TEXT_COMMAND_TIMEOUT_SECS):
+    def send_text_command(self, interface, line_str, timeout_secs=TEXT_COMMAND_TIMEOUT_SECS, reply_match=None):
         '''Sends a text command line (as accepted between binary commands by node modules such as Widscan58)
-           and returns the reply line (without its line ending), or None if no reply was received'''
+           and returns the reply line (without its line ending), or None if no reply was received; if
+           'reply_match' is given, returns it once it is found anywhere in the received data (as among binary
+           data streamed by the module), or None if not found'''
         with self.io_lock:  # only allow one greenlet at a time
             if not self.port_available(interface):
                 return None
@@ -424,8 +426,13 @@ class SerialNode(Node):
                 self.serial.write((line_str + '\n').encode('ascii'))
                 reply_data = bytearray()
                 deadline = monotonic() + timeout_secs
-                while monotonic() < deadline and len(reply_data) < TEXT_REPLY_MAX_BYTES:
+                while monotonic() < deadline and (reply_match or len(reply_data) < TEXT_REPLY_MAX_BYTES):
                     reply_data.extend(self.serial.read(max(self.serial.in_waiting, 1)))
+                    if reply_match:
+                        if reply_match.encode('ascii') in reply_data:
+                            return reply_match
+                        del reply_data[:-len(reply_match)]  # (keep only what may start a match)
+                        continue
                     end_pos = reply_data.find(b'\n')
                     if end_pos >= 0:
                         return reply_data[:end_pos].decode('utf-8', 'replace').rstrip('\r')
@@ -433,6 +440,16 @@ class SerialNode(Node):
             except SERIAL_PORT_ERRORS as err:
                 self.node_log(interface, "Error sending text command '{}' on port {}: {}".format(line_str, self.serial.port, err))
             return None
+
+    def set_restarted(self, ready_secs=BOOTLOADER_CHILL_TIME):
+        '''Marks the node processor on the serial port as restarted (as by a reboot command): the port is not used
+           for the given time, and then the node settings are restored (as after a reconnect)'''
+        with self.io_lock:
+            ser = self.serial
+            ser.rh_ready_time = monotonic() + ready_secs
+            ser.rh_reopen_count = getattr(ser, 'rh_reopen_count', 0) + 1  # tells interface to restore node settings
+            if self.multi_curnode_index_holder:
+                self.multi_curnode_index_holder[0] = -1  # current multi-node index on processor is unknown
 
     def check_set_multi_node_index(self, interface):
         # check if need to set different node index on multi-node processor and set if needed

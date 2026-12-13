@@ -3436,6 +3436,7 @@ def on_get_node_module(data):
     result['race_ready'] = (RaceContext.race.race_status == RaceStatus.READY)  # (changes allowed)
     result['defaults_available'] = isinstance(module, node_modules.Widscan58Module) and \
                                    os.path.isfile(getWidscan58DefaultsPathname())
+    result['reboot_available'] = isinstance(module, node_modules.Widscan58Module)
     return result
 
 @SOCKET_IO.on('set_node_module')
@@ -3492,6 +3493,25 @@ def on_load_node_module_defaults(data):
         return {'ok': False, 'errors': errors}
     logger.info("Node module on port '{}' loaded with defaults: {}".format(port, json.dumps( \
                 {key: values[key] for key in node_modules.Widscan58Module.SETTINGS_KEYS if key in values})))
+    return {'ok': True}
+
+@SOCKET_IO.on('reboot_node_module')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_reboot_node_module(data):
+    '''Reboots the Widscan58 node module on the given serial port; returns (via ack callback) a dict with 'ok',
+       and 'errors' or 'rejected' if not done'''
+    port = data.get('port') if data else None
+    if RaceContext.race.race_status != RaceStatus.READY:
+        return {'ok': False, 'rejected': 'race'}
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not isinstance(module, node_modules.Widscan58Module):
+        return {'ok': False, 'errors': [__("No node module found on serial port {}").format(port)]}
+    errors = module.reboot()
+    if errors:
+        logger.warning("Unable to reboot node module on port '{}': {}".format(port, "; ".join(errors)))
+        return {'ok': False, 'errors': errors}
+    logger.info("Node module on port '{}' rebooted".format(port))
     return {'ok': True}
 
 @SOCKET_IO.on('list_serial_ports')
@@ -4748,6 +4768,7 @@ def check_lost_serial_ports():
                 if port in port_status:
                     logger.info("Node port '{}' reconnected".format(port))
                     messages.append(__("Node port '{}' reconnected").format(port))
+                    SOCKET_IO.emit('node_port_reconnected', {'port': port})
     for port, connected in port_status.items():
         if connected or port in warned_ports:
             continue

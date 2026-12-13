@@ -601,6 +601,10 @@
 					buttons_el.append(' ');
 					buttons_el.append($('<button type="button" class="node-module-defaults">').text(__('Load Defaults')));
 				}
+				if (data.reboot_available) {
+					buttons_el.append(' ');
+					buttons_el.append($('<button type="button" class="node-module-reboot">').text(__('Reboot Module')));
+				}
 				content_el.append($('<p class="node-module-race-note">').text(
 					__('Module settings cannot be changed while a race is running or not yet saved.')));
 			} else {  // (module with info only)
@@ -619,7 +623,7 @@
 			if (mode_el.length > 0 && mode_el.val() == 'HARDWARE') {
 				fields_el.filter(function () { return $(this).data('key') == 'gain'; }).prop('disabled', true);
 			}
-			module_el.find('.node-module-save, .node-module-defaults').prop('disabled', !node_modules_race_ready);
+			module_el.find('.node-module-save, .node-module-defaults, .node-module-reboot').prop('disabled', !node_modules_race_ready);
 			module_el.find('.node-module-race-note').toggle(!node_modules_race_ready);
 		}
 
@@ -728,6 +732,22 @@
 			});
 		}
 
+		// reboots the module, then reads it once it has restarted
+		function reboot_node_module(module_el) {
+			module_el.find('button').prop('disabled', true);
+			show_node_module_message(module_el, __('Rebooting module') + '...', false);
+			socket.emit('reboot_node_module', {port: module_el.data('port')}, function (result) {
+				if (result && result.ok) {
+					setTimeout(function () {
+						read_node_module(module_el, __('Module rebooted'), false);
+					}, NODE_MODULE_REBOOT_WAIT_MS);
+				} else {
+					read_node_module(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+		var NODE_MODULE_REBOOT_WAIT_MS = 3000;  // time for the module to restart before it is read
+
 		// reads all modules the first time the panel is opened
 		function load_node_modules() {
 			if (!node_modules_loaded) {
@@ -738,11 +758,35 @@
 			}
 		}
 		$('#node-modules > .panel-header').on('click', load_node_modules);
+		try {  // (panel kept open across a page refresh after a module was reconnected)
+			if (sessionStorage.getItem('rh_adv_node_modules_open')) {
+				sessionStorage.removeItem('rh_adv_node_modules_open');
+				$('#node-modules').addClass('open').children('.panel-content').show();
+			}
+		} catch (e) {}
 		setTimeout(function () {  // (panel opened via '#node-modules' in the page address)
 			if ($('#node-modules').hasClass('open')) {
 				load_node_modules();
 			}
 		}, 0);
+
+		// refreshes the page after the port of a module was reconnected (as after the module was unplugged)
+		socket.on('node_port_reconnected', function (msg) {
+			var found_flag = false;
+			$('#node-modules .node-module').each(function () {
+				if ($(this).data('port') == msg.port) {
+					found_flag = true;
+				}
+			});
+			if (found_flag) {
+				try {
+					if ($('#node-modules').hasClass('open')) {
+						sessionStorage.setItem('rh_adv_node_modules_open', '1');
+					}
+				} catch (e) {}
+				location.reload(true);
+			}
+		});
 
 		$(document).on('change', '#node-modules .node-module-field', function () {
 			var module_el = $(this).closest('.node-module');
@@ -760,6 +804,10 @@
 
 		$(document).on('click', '#node-modules .node-module-defaults', function () {
 			load_node_module_defaults($(this).closest('.node-module'));
+		});
+
+		$(document).on('click', '#node-modules .node-module-reboot', function () {
+			reboot_node_module($(this).closest('.node-module'));
 		});
 	});
 </script>
