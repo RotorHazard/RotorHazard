@@ -1,13 +1,13 @@
 import gevent.monkey
 gevent.monkey.patch_all()
 
+import os
 import sys
 from flask import Flask, render_template
 from flask_socketio import SocketIO
 import webbrowser
 
-sys.path.append('../interface')
-sys.path.append('/home/pi/RotorHazard/src/interface')  # Needed to run on startup
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'interface'))
 
 import RHInterface  #pylint: disable=import-error
 
