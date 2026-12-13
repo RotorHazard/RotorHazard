@@ -1,4 +1,5 @@
 '''python -m unittest discover'''
+import json
 import os
 import sys
 import unittest
@@ -86,6 +87,49 @@ class Esp32FwupdTest(unittest.TestCase):
             fwupd.run_update('fw.zip', False)
         flash_mock.assert_called_once_with('/dev/serial0', package, mock.ANY, False)  # (no firmware type known)
         self.assertEqual(calls, ['stop', 'configure'])
+        self.assertIn(('upd_messages_append', '\nNode update succeeded'), emitted)
+
+    def test_run_update_flash_fw_defaults(self):
+        package = mock.MagicMock(fallback_src=None)
+        package.name = 'Widscan58'
+        values = {'gain_mode': 'MANUAL', 'gain': 35, 'metrics': 'RSSI', 'nfft': 64, 'mode': 'GROUP'}
+        config = {'gain_mode': 'MANUAL', 'gain': 45, 'gain_max': 83, 'metrics': 'RSSI', 'nfft': 64, 'mode': 'GROUP'}
+        for load_effect, flash_ok, apply_flag in ((values, True, True),
+                                                  (esp32_fwupd.esp32flasher.FwFileNotFoundError('none'), True, False),
+                                                  (RuntimeError('Invalid JSON data'), True, False),
+                                                  (values, False, False)):
+            fwupd, emitted, _calls, _rc = make_fwupd(selection={'type': FWUPD_TYPE_ESP32})
+            with mock.patch.object(esp32_fwupd.esp32flasher, 'load_package', return_value=package), \
+                    mock.patch.object(esp32_fwupd.esp32flasher, 'load_fw_defaults', side_effect=[load_effect]) \
+                        as load_mock, \
+                    mock.patch.object(esp32_fwupd.esp32flasher, 'esptool_needs_install', return_value=False), \
+                    mock.patch.object(esp32_fwupd.esp32flasher, 'flash_package', return_value=flash_ok), \
+                    mock.patch.object(esp32_fwupd.esp32flasher, 'apply_fw_settings', return_value=True) as apply_mock, \
+                    mock.patch.object(esp32_fwupd.logger, 'warning') as warn_mock, \
+                    mock.patch.object(esp32_fwupd.gevent, 'sleep'), mock.patch.object(esp32_fwupd.gevent, 'idle'):
+                fwupd.run_update('/fw/widscan58_esp32c5.zip', False)
+            load_mock.assert_called_once_with(esp32_fwupd.esp32flasher.fw_defaults_src('/fw/widscan58_esp32c5.zip'))
+            self.assertEqual(warn_mock.call_count, 1 if type(load_effect) is RuntimeError else 0)
+            self.assertEqual(apply_mock.call_count, 1 if apply_flag else 0)
+            self.assertIn(('upd_messages_append', '\nNode update ' + ('succeeded' if flash_ok else 'failed')), emitted)
+            if apply_flag:
+                self.assertEqual(apply_mock.call_args[0][1](config), ['GAIN MANUAL 35'])
+                self.assertIn(('upd_messages_append', 'Node settings applied and saved: ' + json.dumps(values)), emitted)
+
+    def test_run_update_flash_fw_defaults_widscan58_running(self):
+        fwupd, emitted, _calls, _rc = make_fwupd(selection={'type': FWUPD_TYPE_ESP32},
+                                                 cur_ver_type=('0.9.2', 'Widscan58 c5'))
+        package = mock.MagicMock(fallback_src=None)
+        package.name = 'Widscan58'
+        with mock.patch.object(esp32_fwupd.esp32flasher, 'load_package', return_value=package), \
+                mock.patch.object(esp32_fwupd.esp32flasher, 'load_fw_defaults') as load_mock, \
+                mock.patch.object(esp32_fwupd.esp32flasher, 'esptool_needs_install', return_value=False), \
+                mock.patch.object(esp32_fwupd.esp32flasher, 'flash_package', return_value=True), \
+                mock.patch.object(esp32_fwupd.esp32flasher, 'apply_fw_settings') as apply_mock, \
+                mock.patch.object(esp32_fwupd.gevent, 'sleep'), mock.patch.object(esp32_fwupd.gevent, 'idle'):
+            fwupd.run_update('/fw/widscan58_esp32c5.zip', False)
+        load_mock.assert_not_called()
+        apply_mock.assert_not_called()
         self.assertIn(('upd_messages_append', '\nNode update succeeded'), emitted)
 
     def test_check_package_unknown_firmware_on_host_uart(self):

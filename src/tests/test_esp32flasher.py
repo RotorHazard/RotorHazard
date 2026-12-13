@@ -595,6 +595,85 @@ class Esp32FlasherTest(unittest.TestCase):
             serial_mod.Serial.side_effect = OSError('port busy')
             self.assertFalse(esp32flasher.node_firmware_answers('/dev/serial0', 0.05))
 
+    def test_load_fw_defaults(self):
+        self.assertTrue(esp32flasher.is_widscan58_package(esp32flasher.parse_package(make_zip(make_manifest()))))
+        self.assertFalse(esp32flasher.is_widscan58_package(esp32flasher.parse_package(make_fpvgate_zip())))
+        self.assertEqual(esp32flasher.fw_defaults_src('https://example.com/fw/widscan58_esp32c5.zip'),
+                         'https://example.com/fw/widscan58_esp32c5_defaults.json')
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            zip_src = os.path.join(tmp_dir, 'widscan58_esp32c5.zip')
+            defaults_src = esp32flasher.fw_defaults_src(zip_src)
+            self.assertEqual(defaults_src, os.path.join(tmp_dir, 'widscan58_esp32c5_defaults.json'))
+            with self.assertRaises(esp32flasher.FwFileNotFoundError):
+                esp32flasher.load_fw_defaults(defaults_src)
+            for data, values in ((b'{"gain": 35, "metrics": "RSSI"}', {'gain': 35, 'metrics': 'RSSI'}),
+                                 (b'{"gain": 35,', None), (b'[35]', None)):
+                with open(defaults_src, 'wb') as file_obj:
+                    file_obj.write(data)
+                if values is None:
+                    with self.assertRaises(RuntimeError):
+                        esp32flasher.load_fw_defaults(defaults_src)
+                else:
+                    self.assertEqual(esp32flasher.load_fw_defaults(defaults_src), values)
+
+    def test_apply_fw_settings(self):
+        class FakeSerial:
+            def __init__(self, replies):
+                self.replies = replies
+                self.written = []
+                self.pending = b''
+                self.in_waiting = 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def reset_input_buffer(self):
+                self.pending = b''
+            def flush(self):
+                pass
+            def write(self, data):
+                self.written.append(data)
+                self.pending += self.replies.get(data, b'')
+            def read(self, count):
+                data, self.pending = self.pending[:count], self.pending[count:]
+                return data
+        config_reply = b'CONFIG {"protocol": "RH", "gain_mode": "MANUAL", "gain": 45, "gain_max": 83}\r\n'
+        serial_mod = mock.MagicMock()
+        configs = []
+        def commands_fn(config):
+            configs.append(config)
+            return ['GAIN MANUAL 35']
+        with mock.patch.dict(sys.modules, {'serial': serial_mod}), \
+                mock.patch.object(esp32flasher, 'FW_TEXT_REPLY_SECS', 0.05):
+            with mock.patch.object(esp32flasher, 'wait_node_firmware_answers', return_value=True):
+                fake = FakeSerial({b'CONFIG?\n': b'load:0x408556b0,len:0x668\r\n' + config_reply,  # (boot-log line skipped)
+                                   b'GAIN MANUAL 35\n': b'OK\n', b'CONFIG SAVE\n': b'OK\n'})
+                serial_mod.Serial.return_value = fake
+                self.assertTrue(esp32flasher.apply_fw_settings('/dev/serial0', commands_fn, lambda t: None))
+                self.assertEqual(fake.written, [b'CONFIG?\n', b'GAIN MANUAL 35\n', b'CONFIG SAVE\n'])
+                self.assertEqual(configs[0]['gain'], 45)
+                fake = FakeSerial({b'CONFIG?\n': config_reply, b'GAIN MANUAL 35\n': b'ERR gain\n'})
+                serial_mod.Serial.return_value = fake
+                shown = []
+                self.assertFalse(esp32flasher.apply_fw_settings('/dev/serial0', commands_fn, shown.append))
+                self.assertEqual(shown, ["Error from 'GAIN MANUAL 35' command: ERR gain"])
+                self.assertEqual(fake.written, [b'CONFIG?\n', b'GAIN MANUAL 35\n'])
+                shown = []
+                self.assertFalse(esp32flasher.apply_fw_settings('/dev/serial0', lambda c: [][1], shown.append))
+                self.assertTrue(shown[0].startswith("Error applying settings"))
+            with mock.patch.object(esp32flasher, 'wait_node_firmware_answers', return_value=False):
+                shown = []
+                self.assertFalse(esp32flasher.apply_fw_settings('/dev/serial0', commands_fn, shown.append))
+                self.assertEqual(shown, ["Node firmware is not answering"])
+
+    def test_wait_node_firmware_answers(self):
+        with mock.patch.object(esp32flasher, 'node_firmware_answers', side_effect=[False, False, True]) as ans_mock, \
+                mock.patch.object(esp32flasher.time, 'sleep'):
+            self.assertTrue(esp32flasher.wait_node_firmware_answers('/dev/ttyACM0', 5.0))
+            self.assertEqual(ans_mock.call_count, 3)
+        with mock.patch.object(esp32flasher, 'node_firmware_answers', return_value=False):
+            self.assertFalse(esp32flasher.wait_node_firmware_answers('/dev/ttyACM0', 0.05))
+
     def test_run_cmd_output(self):
         lines = []
         ret_val = esp32flasher._run_cmd(  #pylint: disable=protected-access

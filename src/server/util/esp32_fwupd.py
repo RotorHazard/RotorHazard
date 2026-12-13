@@ -1,8 +1,10 @@
 # Firmware update (flash and erase) of ESP32 nodes via the update-nodes page
 
+import json
 import logging
 import gevent
 import util.esp32flasher as esp32flasher
+import util.node_modules as node_modules
 
 logger = logging.getLogger(__name__)
 
@@ -177,19 +179,59 @@ class Esp32Fwupd:
         info_str += self._boot_note_str(port_str, cur_ver_str)
         self._emit_esptool_needed_info(info_str)
 
-    # flashes ESP32 firmware package (.zip or manifest .json) to node via esptool
+    # flashes ESP32 firmware package (.zip or manifest .json) to node via esptool; for Widscan58 firmware on a node
+    #  not already running Widscan58 firmware, the values in the settings-defaults file at the location of the
+    #  package (if found) are then applied to the node
     def _run_flash(self, src_str, install_flag):
         def prepare_fn(log_fn):
             package = esp32flasher.load_package(src_str)
             if package.fallback_src:
                 log_fn("Manifest files not found, using package file: " + package.fallback_src)
             log_fn("Firmware package: " + package.summary_str())
-            return package
+            fw_defaults = None
+            if esp32flasher.is_widscan58_package(package):
+                if esp32flasher.is_widscan58_proctype(self._current_proctype()):
+                    logger.debug("Node is running Widscan58 firmware; settings-defaults file not used")
+                else:
+                    fw_defaults = self._load_fw_defaults(package.fallback_src or src_str, log_fn)
+            return package, fw_defaults
+        def action_fn(port_str, prepared, log_fn):
+            package, fw_defaults = prepared
+            if not esp32flasher.flash_package(port_str, package, log_fn, self._is_bootloader_cmd_node()):
+                return False
+            if fw_defaults is not None:
+                self._apply_fw_defaults(port_str, fw_defaults, log_fn)
+            return True
         self._run_esptool_action( \
             lambda port_str: self.__("Performing ESP32 node update, port='{}', file: {}").format(port_str, src_str), \
             "No serial port available for node update", "Node update", self.__("Node update"), install_flag, \
-            prepare_fn, lambda port_str, package, log_fn: \
-                esp32flasher.flash_package(port_str, package, log_fn, self._is_bootloader_cmd_node()), True)
+            prepare_fn, action_fn, True)
+
+    # returns the settings values read from the Widscan58 settings-defaults file at the location of the given
+    #  package source, or None if not found or not readable (with a warning logged)
+    @staticmethod
+    def _load_fw_defaults(package_src, log_fn):
+        defaults_src = esp32flasher.fw_defaults_src(package_src)
+        try:
+            values = esp32flasher.load_fw_defaults(defaults_src)
+        except esp32flasher.FwFileNotFoundError:
+            logger.debug("Node settings-defaults file not found: {}".format(defaults_src))
+            return None
+        except Exception as ex:
+            logger.warning("Unable to read node settings-defaults file '{}': {}".format(defaults_src, ex))
+            return None
+        log_fn("Node settings defaults read from: " + defaults_src)
+        return values
+
+    # applies the given settings values to the Widscan58 node at the given port and saves them on the node
+    @staticmethod
+    def _apply_fw_defaults(port_str, values, log_fn):
+        applied = {key: values[key] for key in node_modules.Widscan58Module.SETTINGS_KEYS if key in values}
+        if esp32flasher.apply_fw_settings(port_str, lambda config: \
+                node_modules.Widscan58Module.config_settings_commands(config, values), log_fn):
+            log_fn("Node settings applied and saved: " + json.dumps(applied))
+        else:
+            logger.warning("Node settings defaults not applied to node on port '{}'".format(port_str))
 
     # erases the flash memory of the ESP32 node via esptool
     def _run_erase(self, install_flag):

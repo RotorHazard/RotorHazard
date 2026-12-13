@@ -39,8 +39,14 @@ FW_TEXT_MONITOR_CMD = (b"PROTOCOL MONITOR\n", b"OK\n")  # (lap-timer mode refuse
 FW_TEXT_BOOTLOADER_CMD = (b"BOOTLOADER\n", b"OK BOOTLOADER\n")
 FW_TEXT_PROTOCOL_CMD = (b"PROTOCOL?\n", b"PROTOCOL ")  # (answered in lap-timer and monitor modes)
 FW_TEXT_REPLY_SECS = 1.0
+FW_TEXT_REPLY_PREFIXES = ("OK", "ERR")  # (start of replies to setting commands)
 FW_START_WAIT_SECS = 6.0  # time to wait for the node firmware to answer after a reset
 FW_START_QUERY_SECS = 0.5
+FW_SETTINGS_WAIT_SECS = 15.0  # time to wait for the node firmware to answer before applying settings after flashing
+FW_SETTINGS_RETRY_SECS = 0.5
+FW_PACKAGE_NAME_WIDSCAN58 = "widscan58"  # (package name, lowercase)
+# Widscan58 settings values applied to the node after flashing, if this file is at the location of the package
+FW_DEFAULTS_NAME_WIDSCAN58 = "widscan58_esp32c5_defaults.json"
 ROM_BAUD = 115200  # baud rate of ESP32 boot-ROM output
 ROM_OUTPUT_MARKER = b"ESP-ROM:"  # start of ESP32 boot-ROM output (repeated while there is no valid firmware)
 ROM_OUTPUT_WAIT_SECS = 2.0
@@ -287,6 +293,29 @@ def load_package(src_str, chip_family=None):
         package.fallback_src = zip_src
         return package
 
+# returns True if the given package is Widscan58 firmware
+def is_widscan58_package(package):
+    return str(package.name).lower().startswith(FW_PACKAGE_NAME_WIDSCAN58)
+
+# returns True if given processor type is that of a node running Widscan58 firmware
+def is_widscan58_proctype(proctype_str):
+    return bool(proctype_str) and proctype_str.lower().startswith(FW_PACKAGE_NAME_WIDSCAN58)
+
+# returns the source (URL or local file) of the Widscan58 settings-defaults file at the location of the given package source
+def fw_defaults_src(package_src):
+    return manifest_part_src(package_src.strip(), FW_DEFAULTS_NAME_WIDSCAN58)
+
+# reads and parses settings-defaults .json file (URL or local file), returns dict of values;
+#  raises FwFileNotFoundError if not found
+def load_fw_defaults(src_str):
+    try:
+        values = json.loads(load_package_data(src_str).decode("utf-8"))
+    except ValueError as ex:
+        raise RuntimeError("Invalid JSON data: {}".format(ex))
+    if not isinstance(values, dict):
+        raise RuntimeError("JSON data is not an object")
+    return values
+
 def _version_tuple(ver_str):
     nums = []
     for item in str(ver_str).split("."):
@@ -413,6 +442,65 @@ def node_firmware_answers(port_str, wait_secs=FW_START_WAIT_SECS):
     except Exception:
         pass
     return False
+
+# returns True if the node firmware at the given port answers a text command within the given time, retrying
+#  while the port cannot be opened (as while a USB port reappears after a reset)
+def wait_node_firmware_answers(port_str, wait_secs):
+    deadline = time.monotonic() + wait_secs
+    while True:
+        remaining_secs = deadline - time.monotonic()
+        if remaining_secs <= 0:
+            return False
+        if node_firmware_answers(port_str, remaining_secs):
+            return True
+        time.sleep(FW_SETTINGS_RETRY_SECS)
+
+# sends text command line to the node firmware at the given open serial port; returns the first received line
+#  (without its line ending) that starts with one of the given reply prefixes (other lines, such as boot-log
+#  output, are skipped), or None if no reply was received
+def _send_fw_text_command(serial_obj, line_str, reply_prefixes=FW_TEXT_REPLY_PREFIXES, \
+                          timeout_secs=FW_TEXT_REPLY_SECS):
+    serial_obj.reset_input_buffer()
+    serial_obj.write((line_str + "\n").encode("ascii"))
+    serial_obj.flush()
+    data = b""
+    deadline = time.monotonic() + timeout_secs
+    while time.monotonic() < deadline:
+        data += serial_obj.read(max(1, serial_obj.in_waiting))
+        while True:
+            end_pos = data.find(b"\n")
+            if end_pos < 0:
+                break
+            reply_str = data[:end_pos].decode("utf-8", "replace").rstrip("\r")
+            data = data[end_pos+1:]
+            if reply_str.startswith(reply_prefixes):
+                return reply_str
+    return None
+
+# applies settings to the Widscan58 node firmware at the given port and saves them to its persistent memory:
+#  waits for the firmware to answer, reads its configuration ('CONFIG?'), and sends the commands returned by
+#  'commands_fn' (given the configuration dict) followed by 'CONFIG SAVE'; returns True if successful
+def apply_fw_settings(port_str, commands_fn, output_fn, wait_secs=FW_SETTINGS_WAIT_SECS):
+    if not wait_node_firmware_answers(port_str, wait_secs):
+        output_fn("Node firmware is not answering")
+        return False
+    try:
+        import serial
+        with serial.Serial(port_str, FW_TEXT_BAUD, timeout=0.05) as serial_obj:
+            reply_str = _send_fw_text_command(serial_obj, "CONFIG?", ("CONFIG {",) + FW_TEXT_REPLY_PREFIXES)
+            if not reply_str or not reply_str.startswith("CONFIG {"):
+                output_fn("Unexpected reply to 'CONFIG?' command: {}".format(reply_str))
+                return False
+            config = json.loads(reply_str[len("CONFIG "):])
+            for cmd_str in commands_fn(config) + ["CONFIG SAVE"]:
+                reply_str = _send_fw_text_command(serial_obj, cmd_str)
+                if reply_str != "OK":
+                    output_fn("Error from '{}' command: {}".format(cmd_str, reply_str if reply_str else "no reply"))
+                    return False
+        return True
+    except Exception as ex:
+        output_fn("Error applying settings: {}".format(ex))
+        return False
 
 # returns True if ESP32 boot-ROM output (as from a module without valid firmware, which keeps restarting)
 #  is received at the given serial port within the given time
