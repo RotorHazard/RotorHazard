@@ -1,0 +1,36 @@
+{
+  "name": "Widscan58",
+  "version": "0.9.2",
+  "date": "2026-12-07T09:48:40-05:00",
+  "builds": [
+    {
+      "chipFamily": "ESP32-C5",
+      "parts": [
+        {
+          "path": "esp32c5/bootloader.bin",
+          "offset": 8192,
+          "size": 14720,
+          "sha256": "dcbe7f990bd708b55bd96c1955e538a688adf5fbf9332ab4c572680c49551214"
+        },
+        {
+          "path": "esp32c5/partitions.bin",
+          "offset": 32768,
+          "size": 3072,
+          "sha256": "236814e6d819af17fbba0dcabcd4eaad4dfabad32bbb67c5532b38ee21fe5996"
+        },
+        {
+          "path": "esp32c5/ota_data_initial.bin",
+          "offset": 61440,
+          "size": 8192,
+          "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+        },
+        {
+          "path": "esp32c5/firmware.bin",
+          "offset": 131072,
+          "size": 693280,
+          "sha256": "596f561b9b9cf5442b3366e4945c7d9fc51cd77c0b31e827280687802bba76c2"
+        }
+      ]
+    }
+  ]
+}
