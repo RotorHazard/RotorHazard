@@ -285,6 +285,11 @@ def setFwupdSelection(portStr, typeStr, versionStr=None, proctypeStr=None):
     global FwupdSelection
     FwupdSelection = {'port': portStr, 'type': typeStr, 'version': versionStr, 'proctype': proctypeStr}
 
+# clears the node board selected for firmware update
+def clearFwupdSelection():
+    global FwupdSelection
+    FwupdSelection = None
+
 # returns the serial port for node firmware update, or None if none is set or the port is not present
 def getFwupdPortStr():
     portStr = RaceContext.interface.get_fwupd_serial_name()
@@ -4500,6 +4505,10 @@ def shutdown_button_long_press():
     on_shutdown_pi()
 
 def _do_init_rh_interface():
+    # configured serial ports present before the interface opens them
+    present_before_ports = set(port for port in (RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or []) \
+                               if SerialPortInfo.is_url_port(port) or SerialPortInfo.port_present(port))
+    _do_init_rh_interface.late_ports = set()
     try:
         rh_interface_name = os.environ.get('RH_INTERFACE', 'RH') + "Interface"
         try:
@@ -4539,6 +4548,12 @@ def _do_init_rh_interface():
                         logger.info("Unable to initialize serial node(s): {0}".format(serial_ports))
                         missing_ports = check_missing_serial_ports(serial_ports)
                         present_ports = [port for port in serial_ports if port not in missing_ports]
+                        # ports that appeared after the interface tried to open them are opened by the periodic check
+                        late_ports = [port for port in present_ports if port not in present_before_ports]
+                        if late_ports:
+                            logger.info("Serial port(s) {} appeared during startup; will try to open".format(late_ports))
+                            _do_init_rh_interface.late_ports = set(late_ports)
+                            present_ports = [port for port in present_ports if port not in late_ports]
                         if present_ports:
                             logger.info("If a node board is connected, its processor may need to be flash-updated")
                         # enter serial port name so it's available for node firmware update
@@ -4739,7 +4754,8 @@ def initialize_rh_interface():
     # ports that exist but yielded no node at startup are not tried again by the periodic check
     #  (except network ports, which are tried again whenever a node answers there)
     try:
-        check_serial_ports_appeared.seen_present = present_unopened_serial_ports(False) or set()
+        check_serial_ports_appeared.seen_present = (present_unopened_serial_ports(False) or set()) - \
+                                                   getattr(_do_init_rh_interface, 'late_ports', set())
     except Exception:
         logger.exception("Error checking for unopened serial ports")
     return True
@@ -4759,21 +4775,35 @@ def check_serial_ports_appeared():
         if present is None:
             return
         configured = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
-        # port of ESP32 module (without timer firmware) selected for update is not opened as a node port,
-        #  as opening it resets the module
+        # port of ESP32 module (without timer firmware) selected for update is not opened as a node port, as
+        #  opening it resets the module, unless it is reconnected (absent for a while, as a module without
+        #  firmware keeps restarting) with no restart pending after an update
         fwupdSelection = getFwupdSelection()
         esp32_fwupd_port = fwupdSelection['port'] if fwupdSelection and fwupdSelection['type'] == FWUPD_TYPE_ESP32 \
                                                      and not fwupdSelection['version'] else None
+        time_now = monotonic()
+        if esp32_fwupd_port in present and esp32_fwupd_port not in check_serial_ports_appeared.seen_present and \
+                time_now - check_serial_ports_appeared.seen_times.get(esp32_fwupd_port, 0) >= ESP32_RECONNECT_SECS and \
+                not RaceContext.serverstate.restart_required:
+            logger.info("Serial port '{}' of ESP32 module selected for update was reconnected".format(esp32_fwupd_port))
+            esp32_fwupd_port = None
+        for port in present:
+            check_serial_ports_appeared.seen_times[port] = time_now
         appeared = [port for port in configured if port in present and \
                     port not in check_serial_ports_appeared.seen_present and port != esp32_fwupd_port]
         check_serial_ports_appeared.seen_present = present
         if appeared:
             logger.info("Serial port(s) {} became available; trying to open".format(appeared))
             apply_serial_ports_change([port for port in configured if port not in appeared], configured)
+            if fwupdSelection and fwupdSelection['port'] in appeared and \
+                    fwupdSelection['port'] in RaceContext.interface.get_rh_interface().get_serial_port_names():
+                clearFwupdSelection()  # (port opened as a node port)
     finally:
         SERIAL_PORTS_LOCK.release()
 
 check_serial_ports_appeared.seen_present = set()
+check_serial_ports_appeared.seen_times = {}  # port -> time it was last seen present (and not open)
+ESP32_RECONNECT_SECS = 5.0  # time an ESP32 port selected for update is absent before being seen as reconnected
 
 def present_unopened_serial_ports(include_url_ports=True):
     '''Returns the configured serial ports that exist but are not open (None if there is no RH interface)'''
