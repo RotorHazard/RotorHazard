@@ -3434,6 +3434,8 @@ def on_get_node_module(data):
         return {'ok': False, 'error': str(ex)}
     result['ok'] = True
     result['race_ready'] = (RaceContext.race.race_status == RaceStatus.READY)  # (changes allowed)
+    result['defaults_available'] = isinstance(module, node_modules.Widscan58Module) and \
+                                   os.path.isfile(getWidscan58DefaultsPathname())
     return result
 
 @SOCKET_IO.on('set_node_module')
@@ -3456,6 +3458,40 @@ def on_set_node_module(data):
         logger.warning("Unable to update node module on port '{}': {}".format(port, "; ".join(errors)))
         return {'ok': False, 'errors': errors}
     logger.info("Node module on port '{}' updated{}".format(port, " and saved" if data.get('save') else ""))
+    return {'ok': True}
+
+# returns the pathname of the Widscan58 settings-defaults file in the server's firmware directory
+def getWidscan58DefaultsPathname():
+    return os.path.abspath(os.path.join(PROGRAM_DIR, os.pardir, os.pardir, "firmware", \
+                                        esp32flasher.FW_DEFAULTS_NAME_WIDSCAN58))
+
+@SOCKET_IO.on('load_node_module_defaults')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_load_node_module_defaults(data):
+    '''Applies the values in the Widscan58 settings-defaults file to the node module on the given serial port
+       (not saved on the module); returns (via ack callback) a dict with 'ok', and 'errors' or 'rejected' if not done'''
+    port = data.get('port') if data else None
+    if RaceContext.race.race_status != RaceStatus.READY:
+        return {'ok': False, 'rejected': 'race'}
+    module = node_modules.get_node_module(RaceContext.interface.get_rh_interface(), port)
+    if not isinstance(module, node_modules.Widscan58Module):
+        return {'ok': False, 'errors': [__("No node module found on serial port {}").format(port)]}
+    defaults_path = getWidscan58DefaultsPathname()
+    try:
+        values = esp32flasher.load_fw_defaults(defaults_path)
+    except RuntimeError as ex:
+        logger.warning("Unable to read node settings-defaults file '{}': {}".format(defaults_path, ex))
+        return {'ok': False, 'errors': [str(ex)]}
+    try:
+        errors = module.apply(values, False)
+    except RuntimeError as ex:
+        errors = [str(ex)]
+    if errors:
+        logger.warning("Unable to load defaults to node module on port '{}': {}".format(port, "; ".join(errors)))
+        return {'ok': False, 'errors': errors}
+    logger.info("Node module on port '{}' loaded with defaults: {}".format(port, json.dumps( \
+                {key: values[key] for key in node_modules.Widscan58Module.SETTINGS_KEYS if key in values})))
     return {'ok': True}
 
 @SOCKET_IO.on('list_serial_ports')

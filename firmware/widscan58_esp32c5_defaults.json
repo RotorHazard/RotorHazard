@@ -1,0 +1,7 @@
+{
+  "gain_mode": "MANUAL",
+  "gain": 35,
+  "metrics": "RSSI",
+  "nfft": 64,
+  "mode": "GROUP"
+}

@@ -597,6 +597,10 @@
 				buttons_el.append($('<button type="button" class="node-module-read">').text(__('Read from Module')));
 				buttons_el.append(' ');
 				buttons_el.append($('<button type="button" class="node-module-save">').text(__('Save to Module')));
+				if (data.defaults_available) {
+					buttons_el.append(' ');
+					buttons_el.append($('<button type="button" class="node-module-defaults">').text(__('Load Defaults')));
+				}
 				content_el.append($('<p class="node-module-race-note">').text(
 					__('Module settings cannot be changed while a race is running or not yet saved.')));
 			} else {  // (module with info only)
@@ -615,7 +619,7 @@
 			if (mode_el.length > 0 && mode_el.val() == 'HARDWARE') {
 				fields_el.filter(function () { return $(this).data('key') == 'gain'; }).prop('disabled', true);
 			}
-			module_el.find('.node-module-save').prop('disabled', !node_modules_race_ready);
+			module_el.find('.node-module-save, .node-module-defaults').prop('disabled', !node_modules_race_ready);
 			module_el.find('.node-module-race-note').toggle(!node_modules_race_ready);
 		}
 
@@ -711,6 +715,19 @@
 			});
 		}
 
+		// loads the settings-defaults file values to the module (not saved on the module), then reads the module
+		function load_node_module_defaults(module_el) {
+			module_el.find('button').prop('disabled', true);
+			show_node_module_message(module_el, __('Loading defaults to module') + '...', false);
+			socket.emit('load_node_module_defaults', {port: module_el.data('port')}, function (result) {
+				if (result && result.ok) {
+					read_node_module(module_el, __('Defaults are in effect; use \'Save to Module\' to keep them after the module restarts'), false);
+				} else {
+					read_node_module(module_el, node_module_error_msg(result), true);
+				}
+			});
+		}
+
 		// reads all modules the first time the panel is opened
 		function load_node_modules() {
 			if (!node_modules_loaded) {
@@ -739,6 +756,10 @@
 
 		$(document).on('click', '#node-modules .node-module-save', function () {
 			save_node_module($(this).closest('.node-module'));
+		});
+
+		$(document).on('click', '#node-modules .node-module-defaults', function () {
+			load_node_module_defaults($(this).closest('.node-module'));
 		});
 	});
 </script>
