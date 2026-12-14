@@ -222,7 +222,7 @@ Note: If the above command fails with a message like "error: Microsoft Visual C+
     Running http server at port 5000
     ```
 
-1. The server may be stopped by hitting Ctrl-C
+6. The server may be stopped by hitting Ctrl-C
 
 If hardware nodes are connected via USB or over the network, they will need to be configured in the _Serial Ports_ section on the _Advanced Settings_ page in the _Hardware_ panel (see [doc/USB Nodes.md](USB%20Nodes.md) and [doc/Network Nodes.md](Network%20Nodes.md) for details).
 

@@ -11,7 +11,7 @@ For signal measurement, RotorHazard supports two types of receiver modules.
 
 ### ESP32-C5
 
-The [ESP32-C5](../doc/) is the best-performing and most cost-effective 
+The [ESP32-C5](../doc/ESP32-C5%20Nodes.md) is the best-performing and most cost-effective 
 receiver module. One C5 can monitor 8 channels and it does not require a separate node controller. It can be used in place of all prior required hardware components. This is recommended for all new builds.
 
 ### RX5808

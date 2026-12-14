@@ -50,7 +50,7 @@ RotorHazard consists of three primary components: server, timing (signal measure
 
 The RotorHazard server aggregates timing signals, handles event structure, calculates results, provides the management interface, and communicates with external systems. It can be run on systems where Python is available.
 
-- If you plan to connect your signal meansurement components through a GPIO, the recommended and best supported hardware is a **Raspberry Pi**.
+- If you plan to connect your signal measurement components through a GPIO, the recommended and best supported hardware is a **Raspberry Pi**.
 
 > [!TIP]
 > The [RotorHazard Install Manager](https://github.com/RotorHazard/RH_Install-Manager) can greatly simplify installation to the Raspberry Pi. Once you have installed the operating system to your SD card, download and run the Install Manager.
