@@ -1,12 +1,42 @@
 # RotorHazard Hardware Build Resources
 
-All supported build styles offer full timing accuracy but differ in size, cost, and ease of use.
+All supported build styles offer full timing accuracy. They differ in size, cost, and ease of use.
+
+> [!NOTE]
+> The current recommended build is an ESP32-C5 module connected to any easily obtainable PC. RX5808 modules are more expensive with lesser performance. All older build styles are still fully supported.
+
+## Receiver modules
+
+For signal measurement, RotorHazard supports two types of receiver modules.
+
+### ESP32-C5
+
+The [ESP32-C5](../doc/) is the best-performing and most cost-effective 
+receiver module. One C5 can monitor 8 channels and it does not require a separate node controller. It can be used in place of all prior required hardware components. This is recommended for all new builds.
+
+### RX5808
+
+RotorHazard typically used RX5808 modules. These modules are older, more expensive, and have lower performance. One RX5808 can monitor one channel, and a separate node controller is required for communication. It is recommended to use these only if you already have them available.
 
 <br />
 
-## Full-featured S32_BPill
+## USB or Network Node (ESP32-C5 or RX5808)
 
-Standard, current build using the STM32 "Blue Pill" in place of individual Arduinos. Recommended for event managers with the available time and resources to acquire parts and complete the build.
+Receivers may be connected to a server via USB or over a wired network. Simply [install the server software](../doc/Software%20Setup.md), then connect the module.
+
+- Very low cost
+- No soldering required
+- Bring your own server—for example, installed directly onto a laptop, mini PC, or Raspberry Pi
+- Can be added to any server build using other modules
+
+[ESP32-C5 Nodes](../doc/ESP32-C5%20Nodes.md)<br />
+[RX5808 USB Nodes](../doc/USB%20Nodes.md)
+
+<br />
+
+## Full-featured S32_BPill (RX5808)
+
+The STM32 "Blue Pill" build style was the gold standard for many years and still has the best support for optional features. Recommended for event managers with the available time and resources to acquire parts and complete the build.
 
 - Supports up to 8 receivers (or more via USB)
 - Supports all optional hardware features: current sensing, voltage sensing, RTC, buzzer, Status LED
@@ -22,9 +52,9 @@ Standard, current build using the STM32 "Blue Pill" in place of individual Ardui
 
 <br />
 
-## NuclearHazard Core
+## NuclearHazard Core (RX5808)
 
-Designed for PCB manufacturer to be able to populate components instead of ordering individually. Available for purchase from the board designer.
+Designed for PCB manufacturers to be able to populate components instead of placing them manually. Available for purchase from the board designer.
 
 - Supports up to 8 receivers (or more via USB)
 - Supports buzzer
@@ -34,7 +64,7 @@ Designed for PCB manufacturer to be able to populate components instead of order
 
 [NuclearHazard Core (Prepopulated S32)](NuclearHazardCore/)
 
-### NuclearHazard Atom
+### NuclearHazard Atom (RX5808)
 
 A compact, 2-node version of the NuclearHazard
 
@@ -42,11 +72,11 @@ A compact, 2-node version of the NuclearHazard
 
 <br />
 
-## Arduino PCB
+## Arduino PCB (RX5808)
 
-Uses the same basic hardware as the Delta 5, with improved features and ease of use.
+This style uses individual Arduinos as node controllers, with improved features and ease of use over the historic Delta 5.
 
-- Supports up to 8 receivers when paired with second PCB (or more via USB)
+- Supports up to 4 on-board receivers, or 8 receivers when paired with second PCB
 - Highest cost for required components
 
 [RotorHazard/Arduino PCB](PCB/)<br />
@@ -54,24 +84,14 @@ Uses the same basic hardware as the Delta 5, with improved features and ease of 
 
 <br />
 
-## Delta 5
+## Delta 5 (RX5808)
 
 Existing Delta 5 builds may be used but are not recommended for new builds.
 
-- Supports up to 8 receivers when paired with second PCB (or more via USB)
+- Supports up to 4 on-board receivers, or 8 receivers when paired with second PCB
 - Highest cost for required components
 - Arduinos must be manually addressed with code modification
-- Arduinos must be removed to reprogram
+- Arduinos must be removed to update
 
 Replace the Delta5 server software using the current RotorHazard server [setup instructions](doc/Software%20Setup.md), ensuring that you complete a [re-flash of the Arduinos](doc/Software%20Setup.md#rotorhazard-node-code).
 
-<br />
-
-## USB Node
-
-Receivers may be connected to servers via USB insterface.
-
-- Very low cost
-- Does not contain server hardware; must connect to an existing server (for example, one of the above builds or installed directly onto a laptop)
-
-[USB Nodes](../doc/USB%20Nodes.md)

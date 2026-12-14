@@ -2,13 +2,13 @@
 
 - [Introduction](#introduction)
 - [Install RotorHazard on a Raspberry Pi](#install-rotorhazard-on-a-raspberry-pi)
+- [Other Operating Systems](#other-operating-systems)
 - [The Data Directory](#the-data-directory)
 - [Running the RotorHazard Server](#running-the-rotorhazard-server)
 - [RotorHazard Node Code](#rotorhazard-node-code)
 - [Enable Port Forwarding](#enable-port-forwarding)
 - [Optional Components](#optional-components)
 - [Updating an Existing Installation](#updating-an-existing-installation)
-- [Other Operating Systems](#other-operating-systems)
 - [Viewing Database Files](#viewing-database-files)
 - [RotorHazard Portable](#rotorhazard-portable)
 - [Logging](#logging)
@@ -167,6 +167,91 @@ Note:
 When the RotorHazard server is run for the first time, it will create a `config.json` file in the data directory. **As of RotorHazard 4.3, it is not necessary to hand-edit this file.** All settings can be modified within the frontend user interface. The `config.json` file may still be directly edited to alter the configuration settings, but this must only be done while the RotorHazard server is not running, otherwise the changes will be overwritten. When the server starts up, if it detects that the `config.json` has been updated, it will load the settings and then create a backup copy of the file (with a filename in the form "config_bkp_YYYYMMDD_hhmmss.json").
 
 The contents of the "config.json" file must be in valid JSON format. A validator utility like [JSONLint](https://jsonlint.com/) can be used to check for syntax errors.
+
+----------------------------------------------------------------------------
+
+<a id="otheros"></a>
+## Other Operating Systems
+
+The RotorHazard server may be run on any computer with an operating system that supports Python. In these alternate configurations, one or more hardware nodes may be connected via USB -- see [doc/USB Nodes.md](USB%20Nodes.md) for more information. The server may also be run using simulated (mock) nodes. (See also the [doc/Windows Run Script.md](Windows%20Run%20Script.md) documentation.)
+
+**To install the RotorHazard server on these systems:**
+
+1. If the computer does not already have Python installed, download and install Python from https://www.python.org/downloads . The minimum version of Python needed for RotorHazard is 3.10. To check if Python is installed and the version, open up a command prompt and enter ```python --version```
+
+2. From the RotorHazard [Releases page on github](https://github.com/RotorHazard/RotorHazard/releases), download the "Source code (zip)" file.
+
+3. Unzip the downloaded file into a directory (aka folder) on the computer.
+
+4. Open up a command prompt and navigate to the topmost RotorHazard directory.
+
+5. Create a Python virtual environment ('venv') by entering: ```python -m venv --system-site-packages .venv```
+
+6. Activate the Python virtual environment ('venv'):
+
+  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
+
+  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
+
+7. Using the same command prompt, navigate to the ```src/server``` directory in the RotorHazard files (using the 'cd' command).
+
+8. Install the RotorHazard server dependencies using the 'reqsNonPi.txt' file, using one of the commands below. (Note that this command may require administrator access to the computer, and the command may take a few minutes to finish).
+
+  * On a Windows system the command to use will likely be:<br/>```python -m pip install -r reqsNonPi.txt```<br>
+
+Note: If the above command fails with a message like "error: Microsoft Visual C++ 14.0 is required", the "Desktop development with C++" Tools may be downloaded (from [here](https://aka.ms/vs/17/release/vs_BuildTools.exe)) and installed to satisfy the requirement.<br>
+
+  * On a Linux system the command to use will likely be:<br/>```pip install -r reqsNonPi.txt```
+
+
+**To run the RotorHazard server on these systems:**
+
+1. Open up a command prompt and navigate to the topmost RotorHazard directory.
+
+2. Activate the Python virtual environment ('venv')
+  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
+
+  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
+
+3. Using the same command prompt, navigate to the ```src/server``` directory.
+
+4. Enter: ```python server.py```
+
+5. If the server starts up properly, you should see various log messages, including one like this:
+    ```
+    Running http server at port 5000
+    ```
+
+1. The server may be stopped by hitting Ctrl-C
+
+If hardware nodes are connected via USB or over the network, they will need to be configured in the _Serial Ports_ section on the _Advanced Settings_ page in the _Hardware_ panel (see [doc/USB Nodes.md](USB%20Nodes.md) and [doc/Network Nodes.md](Network%20Nodes.md) for details).
+
+If no hardware nodes are configured, the server will operate using simulated (mock) nodes. In this mode the web-GUI interface may be explored and tested.
+
+To view the web-GUI interface, open up a web browser and enter into the address bar: ```localhost:5000``` (If the HTTP_PORT value in the configuration has been changed then use that value instead of 5000). If the server is running then the RotorHazard main page should appear. Note that pages reserved for the race director (Admin/Settings) are password protected with the username and password specified in the configuration.
+
+**To update an existing installation:**
+
+1. From the RotorHazard [Releases page on github](https://github.com/RotorHazard/RotorHazard/releases), download the "Source code (zip)" file.
+
+2. Unzip the downloaded file into the RotorHazard directory (aka folder) on the computer, overwriting the existing version.
+
+3. Using the command prompt, navigate to the topmost RotorHazard directory.
+
+4. Activate the Python virtual environment ('venv'):
+
+  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
+
+  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
+
+5. Using the command prompt, navigate to the ```src/server``` directory.
+
+6. Enter the update command:
+
+  * On a Windows system the command to use will likely be:<br/>```python -m pip install --upgrade --no-cache-dir -r reqsNonPi.txt```
+
+  * On a Linux system the command to use will likely be:<br/>```pip install --upgrade --no-cache-dir -r reqsNonPi.txt```
+<br>
 
 ----------------------------------------------------------------------------
 
@@ -439,91 +524,6 @@ Note:
 * The updates for the RotorHazard server Python dependencies may take a few minutes
 * Error messages about "pip's dependency resolver ... Flask-SQLAlchemy not installed" may be safely ignored
 * The previous "RotorHazard" directory will be archived as: "old/RotorHazard_YYYYMMDD_HHMMSS" (with the current date/time)
-
-----------------------------------------------------------------------------
-
-<a id="otheros"></a>
-## Other Operating Systems
-
-The RotorHazard server may be run on any computer with an operating system that supports Python. In these alternate configurations, one or more hardware nodes may be connected via USB -- see [doc/USB Nodes.md](USB%20Nodes.md) for more information. The server may also be run using simulated (mock) nodes. (See also the [doc/Windows Run Script.md](Windows%20Run%20Script.md) documentation.)
-
-**To install the RotorHazard server on these systems:**
-
-1. If the computer does not already have Python installed, download and install Python from https://www.python.org/downloads . The minimum version of Python needed for RotorHazard is 3.10. To check if Python is installed and the version, open up a command prompt and enter ```python --version```
-
-2. From the RotorHazard [Releases page on github](https://github.com/RotorHazard/RotorHazard/releases), download the "Source code (zip)" file.
-
-3. Unzip the downloaded file into a directory (aka folder) on the computer.
-
-4. Open up a command prompt and navigate to the topmost RotorHazard directory.
-
-5. Create a Python virtual environment ('venv') by entering: ```python -m venv --system-site-packages .venv```
-
-6. Activate the Python virtual environment ('venv'):
-
-  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
-
-  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
-
-7. Using the same command prompt, navigate to the ```src/server``` directory in the RotorHazard files (using the 'cd' command).
-
-8. Install the RotorHazard server dependencies using the 'reqsNonPi.txt' file, using one of the commands below. (Note that this command may require administrator access to the computer, and the command may take a few minutes to finish).
-
-  * On a Windows system the command to use will likely be:<br/>```python -m pip install -r reqsNonPi.txt```<br>
-
-Note: If the above command fails with a message like "error: Microsoft Visual C++ 14.0 is required", the "Desktop development with C++" Tools may be downloaded (from [here](https://aka.ms/vs/17/release/vs_BuildTools.exe)) and installed to satisfy the requirement.<br>
-
-  * On a Linux system the command to use will likely be:<br/>```pip install -r reqsNonPi.txt```
-
-
-**To run the RotorHazard server on these systems:**
-
-1. Open up a command prompt and navigate to the topmost RotorHazard directory.
-
-2. Activate the Python virtual environment ('venv')
-  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
-
-  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
-
-3. Using the same command prompt, navigate to the ```src/server``` directory.
-
-4. Enter: ```python server.py```
-
-5. If the server starts up properly, you should see various log messages, including one like this:
-    ```
-    Running http server at port 5000
-    ```
-
-1. The server may be stopped by hitting Ctrl-C
-
-If hardware nodes are connected via USB or over the network, they will need to be configured in the _Serial Ports_ section on the _Advanced Settings_ page in the _Hardware_ panel (see [doc/USB Nodes.md](USB%20Nodes.md) and [doc/Network Nodes.md](Network%20Nodes.md) for details).
-
-If no hardware nodes are configured, the server will operate using simulated (mock) nodes. In this mode the web-GUI interface may be explored and tested.
-
-To view the web-GUI interface, open up a web browser and enter into the address bar: ```localhost:5000``` (If the HTTP_PORT value in the configuration has been changed then use that value instead of 5000). If the server is running then the RotorHazard main page should appear. Note that pages reserved for the race director (Admin/Settings) are password protected with the username and password specified in the configuration.
-
-**To update an existing installation:**
-
-1. From the RotorHazard [Releases page on github](https://github.com/RotorHazard/RotorHazard/releases), download the "Source code (zip)" file.
-
-2. Unzip the downloaded file into the RotorHazard directory (aka folder) on the computer, overwriting the existing version.
-
-3. Using the command prompt, navigate to the topmost RotorHazard directory.
-
-4. Activate the Python virtual environment ('venv'):
-
-  * On a Windows system the command to use will likely be: ```.venv\Scripts\activate.bat```
-
-  * On a Linux system the command to use will likely be: ```source .venv/bin/activate```
-
-5. Using the command prompt, navigate to the ```src/server``` directory.
-
-6. Enter the update command:
-
-  * On a Windows system the command to use will likely be:<br/>```python -m pip install --upgrade --no-cache-dir -r reqsNonPi.txt```
-
-  * On a Linux system the command to use will likely be:<br/>```pip install --upgrade --no-cache-dir -r reqsNonPi.txt```
-<br>
 
 ----------------------------------------------------------------------------
 

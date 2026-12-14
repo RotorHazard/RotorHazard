@@ -3,32 +3,33 @@
 # RotorHazard
 **FPV Race Timing and Event Management**
 
-RotorHazard is an open-source timing and event management system for FPV drone racing. It tracks the video signals broadcast by race drones to trigger lap times, and processes them with a central server (usually a Raspberry Pi). The server's front-end web interface provides race organizer management, pilot/spectator information, and race results. Supports up to 16 simultaneous racers.
+RotorHazard is an open-source timing and event management system for FPV drone racing. It tracks video signals broadcast by race drones and processes them with a central server. The server's web interface provides race management, pilot/spectator information, and race results. RotorHazard's capabilities can be extended by [plugins](doc/Plugins.md).
 
 > [!TIP]
 >Join a community to discuss RotorHazard: [Discord](https://discord.gg/ANKd2pzBKH) | [Facebook](https://www.facebook.com/groups/rotorhazard)
 >
-> Sponsor RtorHazard's development:[GitHub](https://github.com/sponsors/HazardCreative) | [Patreon](https://www.patreon.com/rotorhazard)
+> Sponsor RotorHazard's development: [GitHub](https://github.com/sponsors/HazardCreative) | [Patreon](https://www.patreon.com/rotorhazard)
 
 
 ## Features
+* Accurate race timing both indoors and outdoors, even in difficult multipathing environments
+* **Never miss a lap**; Recover laps with full accuracy by re-processing recorded race history (marshaling)
 * Self-contained on local hardware, no internet connection needed
-* Server synchronized with user interface for accurate start/end signals; compensates for poor network connectivity
+* Install directly to the race manager's system or to a dedicated server
 * Connect other systems and extend functionality via [plugins](doc/Plugins.md)
-* Server runs on any device supporting Python
+* Runs on devices supporting Python, with timing hardware connected via USB, network, or GPIO (on Raspberry Pi)
 
 ### Timing
-* Verified accuracy by independent 3rd party testing
-* **Never miss a lap**; Recover laps with full accuracy by reviewing race history (marshaling)
 * Accurately tracks analog and digital (HD) video transmitters
-* Simple visual system calibration before or after a race has completed
-* Learns which calibration values work for each pilot and automatically applies them to new races (adaptive calibration)
-* Advanced signal filtering allows accurate reading both indoors and outdoors, even in difficult multipathing environments
+* Simple visual system calibration
+* Learns calibration values for each pilot and automatically applies them to new races (adaptive calibration)
+* Verified accuracy by independent 3rd party testing
+* Server synchronization compensates for poor network connectivity
 
 ### Event Management
 * Run events with hundreds of pilots and race heats
 * Manage pilots, heats, classes, and race formats before or after races are run
-* Supports common event/race formats and ranking structures; extensible by plugin
+* Supports common event/race formats and ranking structures; custom structures extensible by plugin
 * Statistics broken out by event, class, heat, and round
 * Generates overlay displays and results pages for use with live streaming software such as OBS
 * LED and audio support indicate race staging, starts, lap times, and other events
@@ -36,36 +37,42 @@ RotorHazard is an open-source timing and event management system for FPV drone r
 
 <br />
 
-## Getting Started
-
-RotorHazard consists of three primary components: Timing hardware, server, and frontend interface. **Most users will begin with RotorHazard by building or buying timing hardware and then installing the server software on it.**
-
 > [!IMPORTANT]
 > Live documentation may contain information that does not apply to the current release. For documentation relating to the *current stable version only*, follow the [Documentation](https://github.com/RotorHazard/RotorHazard/releases/latest#documentation) link on the [latest-release page](https://github.com/RotorHazard/RotorHazard/releases/latest).
 
-### Timing Hardware
+## Getting Started
 
-RotorHazard makes use of a collection of RX5808 video receiver modules. Receivers are tuned to active FPV race channels and monitor their signal strength. A small but dedicated processor (Arduino or STM32) is used to monitor the modules and communicate with the server. Timer builds generally include hardware to run the server as well, making a self-contained unit.
+RotorHazard consists of three primary components: server, timing (signal measurement), and frontend interface. The server is required; using measurement and front-end are optional.
 
-- Choose a style from the available [Build Resources](resources/README.md). Build styles include circuit boards, BOM, and 3D-printable cases.
-- [Delta5 Race Timer](https://github.com/scottgchin/delta5_race_timer) hardware is still supported and runs with full accuracy. Replace the Delta5 server software using the current RotorHazard server [setup instructions](doc/Software%20Setup.md), ensuring that you complete a [re-flash of the Arduinos](doc/Software%20Setup.md#rotorhazard-node-code).
+**To build a system, choose a style from the available [Build Resources](resources/README.md) that includes the components and features you need.** Available styles include minimal options to connect a receiver directly to a laptop, fully-featured standalone systems with many optional features, and information on legacy hardware.
 
 ### Server
 
-The RotorHazard server aggregates timing signals, handles event structure, calculates results, provides the management interface, and communicates with external timers and systems. It can be run on most systems where Python can be installed, but the recommended and best supported installation is to a **Raspberry Pi**.
+The RotorHazard server aggregates timing signals, handles event structure, calculates results, provides the management interface, and communicates with external systems. It can be run on systems where Python is available.
 
-> [!NOTE]
-> The [RotorHazard Install Manager](https://github.com/RotorHazard/RH_Install-Manager) can greatly simplify installation. Once you have installed the operating system to your SD card, download and run the Install Manager.
+- If you plan to connect your signal meansurement components through a GPIO, the recommended and best supported hardware is a **Raspberry Pi**.
+
+> [!TIP]
+> The [RotorHazard Install Manager](https://github.com/RotorHazard/RH_Install-Manager) can greatly simplify installation to the Raspberry Pi. Once you have installed the operating system to your SD card, download and run the Install Manager.
 
 > [!IMPORTANT]
 > The 'main' branch in the GitHub repository will usually contain the latest development code, which may not be stable. To install or upgrade to the latest stable release, please visit the [latest-release page](https://github.com/RotorHazard/RotorHazard/releases/latest).
 
+
+### Timing / Signal Measurement
+
+RotorHazard's signal measurement component tracks FPV drones by the RF output of their video broadcast. Receivers are tuned to active race channels and monitor signal strength. Multiple styles of receivers are supported.
+
+- The current recommended sensor is the ESP32-C5 module, which supports 8 seats with a single, inexpensive device.
+- The common RX5808 module is supported and provides a single seat.
+- Other systems can be used with a plugin, such as a commercial measurement device or flight simulator.
+
+
 ### Frontend (Event Management) Interface
 
-The frontend interface is used for event management and viewing results. The server can be accessed by any device (laptop, phone, tablet) with a modern web browser (Firefox, Chrome, Safari) on any operating system (Windows, MacOS, Android, iOS).
+The frontend interface for event management and viewing results is accessed via web browser. The server can be accessed by any device (laptop, phone, tablet) with a modern browser (Firefox, Chrome, Safari) on any operating system (Windows, MacOS, Android, iOS).
 
 - Once the server is running, connect to the server's address using standard IP-based networking.
-- All event management is done through the interface.
 - No dedicated software or app is necessary to access the interface.
 
 <br />
@@ -76,8 +83,8 @@ RotorHazard's features and functionality can be greatly extended beyond the core
 
 ### Plugins
 
-Plugins allow 3rd parties to develop code which runs on the RotorHazard server.
-- "Community Plugins" may be found within RotorHazard's interface. From here, plugins are easily downloaded, installed, and upgraded.
+Plugins allow 3rd parties to develop code which runs on the RotorHazard server and include external system connectors, event formats, data management tools, effects, utilities, and much more.
+- [Community Plugins](https://rotorhazard.github.io/community-plugins/) may be found within RotorHazard's interface. From here, plugins are easily downloaded, installed, and upgraded.
 - See [Plugins](doc/Plugins.md) for information on manual installation.
 - Individual plugins may have specific setup requirements. Read each plugin's documentation before use.
 
