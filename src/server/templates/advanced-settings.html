@@ -320,8 +320,15 @@
 					var text;
 					if (state == 'connected' || state == 'not_responding') {
 						text = (state == 'connected') ? __('Connected') : __('Not responding');
-						text += ': ' + (info.nodes.length ?
-							__('Node') + ' ' + info.nodes.join(', ') : __('no receiver modules'));
+						text += ': ';
+						if (info.nodes.length) {
+							text += __('Node') + ' ' + info.nodes[0]
+							if (info.nodes.length > 1) {
+								text += '–' + info.nodes[info.nodes.length - 1];
+							}
+						} else {
+							text += __('no receiver modules');
+						}
 					} else if (state == 'not_connected') {
 						text = __('Not connected');
 					} else {
@@ -401,11 +408,6 @@
 				result_el.append($('<p>').text(__("Library 'pyserial' is not installed")));
 			}
 
-			if (msg.configured_missing && msg.configured_missing.length) {
-				result_el.append($('<p class="serial-port-list-warning">')
-					.text(__('Configured but not found') + ': ' + msg.configured_missing.join(', ')));
-			}
-
 			if (!msg.ports || !msg.ports.length) {
 				result_el.append($('<p>').text(__('No serial ports found')));
 				return;
@@ -457,8 +459,6 @@
 			}
 
 			$('<div class="table-wrap">').append(table).appendTo(result_el);
-			result_el.append($('<p class="desc">').text(
-				__('Note') + ': ' + __('"Add" uses the most stable name available. On Linux, a "/dev/serial/by-id/..." name is used for adapters with a serial number and follows the adapter to any USB port; otherwise a "/dev/serial/by-path/..." name is used, which stays the same only while the adapter is plugged into the same USB port.')));
 		}
 
 		$(document).on('click', '#serial-port-list-btn', function () {
@@ -544,7 +544,7 @@
 	<div class="panel-content">
 		{% for module in nodeModules %}
 		<div class="node-module" data-port="{{ module.port }}">
-			<h3>{{ module.type }}: {{ module.port }} ({{ __('Seats') }} {{ module.seats }})</h3>
+			<h3>{{ module.type }}: {{ __('Seats') }} {{ module.seats }}</h3>
 			<div class="node-module-content">{{ __('Loading...') }}</div>
 		</div>
 		{% endfor %}
