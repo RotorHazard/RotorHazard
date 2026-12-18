@@ -56,6 +56,8 @@ class Node:
         self.history_values = []
         self.history_times = []
 
+        self.scan_hold = False  # True while in use by the band scanner
+
         self.scan_enabled = False
         self.scan_interval = 0 # scanning frequency interval
         self.min_scan_frequency = 0
