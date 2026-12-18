@@ -1,78 +1,105 @@
-{% extends "layout.html" %} {% block title %}{{ __('Scan') }}{% endblock %} {% block head %}
-
-<script type="text/javascript" src="./static/chart/Chart.min.js"></script>
-<script type="text/javascript" src="./static/scanner.js"></script>
-<link rel="stylesheet" href="./static/chart/Chart.min.css"></link>
+{% extends "layout.html" %} {% block title %}{{ __('Band Scanner') }}{% endblock %} {% block head %}
+<script type="text/javascript">speakServerTextFlag = false;</script>
+<script type="text/javascript">playRaceTonesFlag = false;</script>
+<link rel="stylesheet" href="./static/bandscanner/scanner.css">
+<script type="text/javascript" src="./static/bandscanner/build_info.js"></script>
+<script type="text/javascript" src="./static/bandscanner/scan_config.js"></script>
+<script type="text/javascript" src="./static/bandscanner/scanner_local.js"></script>
+<script type="text/javascript" src="./static/bandscanner/scanner.js"></script>
 <script type="text/javascript" charset="utf-8">
 	$(document).ready(function () {
-		var scanners = [];
-
-		// set up node local store
-		for (let i = 0; i < {{ num_nodes }}; i++) {
-			let scanner = createBandScanner('freq-graph-' + i);
-			scanners.push(scanner);
-		}
-
-		registerMessageHandlers(socket, scanners);
-
-		$('.set_scan').change(function (event) {
-			let nodeIndex = parseInt($(this).data('node'));
-			let enabled = $(this).is(':checked');
-			scanners[nodeIndex].isEnabled = enabled;
-			let data = {
-				node: nodeIndex,
-				min_scan_frequency: enabled ? 5645 : 0,
-				max_scan_frequency: enabled ? 5945 : 0,
-				max_scan_interval: enabled ? 1 : 0,
-				min_scan_interval: enabled ? 1 : 0,
-				scan_zoom: enabled ? 1 : 0,
-			};
-			socket.emit('set_scan', data);
-			scanners[nodeIndex].clear();
-		});
-
-	});
-	$(document).unload(function () {
-		// best effort to stop scan mode when page is closed
-		for (i = 0; i < {{ num_nodes }}; i++) {
-			socket.emit('set_scan', {
-				node: i,
-				min_scan_frequency: 0,
-				max_scan_frequency: 0,
-				max_scan_interval: 0,
-				min_scan_interval: 0,
-				scan_zoom: 0,
-			});
-		}
+		setupBandScanner(socket, {
+			node: {{ __('Node')|tojson }},
+			no_freq: {{ __('no frequency')|tojson }},
+			using: {{ __('Using')|tojson }},
+			mock_nodes: {{ __('mock nodes')|tojson }},
+			channel: {{ __('Chan')|tojson }},
+			mhz: {{ __('MHz')|tojson }},
+			rssi: {{ __('RSSI')|tojson }},
+			peak: {{ __('Peak')|tojson }},
+			selected: {{ __('Selected')|tojson }},
+			pause: {{ __('Pause')|tojson }},
+			resume: {{ __('Resume')|tojson }},
+			no_nodes: {{ __('No nodes available for scanning')|tojson }},
+			race: {{ __('Scanning with this hardware is not available during a race')|tojson }},
+			error: {{ __('Scan error')|tojson }},
+			local_port: {{ __('local port')|tojson }},
+			no_port: {{ __('The local port needs to be reconnected')|tojson }},
+			connecting: {{ __('Connecting...')|tojson }},
+			no_range: {{ __('This frequency can not be used with the module')|tojson }},
+			enter: {{ __('Enter')|tojson }}
+		}, {{ local_freqs|tojson }});
 	});
 </script>
 {% endblock %} {% block content %}
-<main class="page-settings">
+<main>
 
-<div class="panel">
+<div class="panel" id="scan_panel">
 	<div class="panel-header">
-		<h2>{{ __('Scanner') }}</h2>
+		<h2>{{ __('Band Scanner') }} <button type="button" id="scan_info" title="{{ __('Information') }}" aria-label="{{ __('Information') }}">i</button></h2>
 	</div>
-	<div class="full-width">
-		<div class="node-list">
-			{% for node in range(num_nodes) %}
-			<div class="node" data-node="{{ node }}">
-				<h3>{{ __('Node') }} {{ node + 1 }}</h3>
-				<div style="">
-					<canvas id="freq-graph-{{ node }}">
-					</canvas>
-				</div>
-				<div class="node-controls">
-					<div>
-						<label for="set_scan_{{ node }}">{{ __('Scan') }}</label>
-						<input type="checkbox" id="set_scan_{{ node }}" class="set_scan" data-node="{{ node }}">
-					</div>
-				</div>
+	<div class="panel-content">
+		<p id="scan_node_select" style="display:none">
+			<label for="scan_node">{{ __('Scan using') }}:</label>
+			<select id="scan_node" autocomplete="off"></select>
+		</p>
+		<p id="scan_using" style="display:none"></p>
+		<canvas id="scan_graph"></canvas>
+		<div id="scan_status">
+			<div>
+				<span id="scan_message" style="display:none"></span>
+				<button type="button" id="scan_reconnect" style="display:none">{{ __('Reconnect') }}</button>
 			</div>
-			{% endfor %}
+			<div id="scan_peak"></div>
 		</div>
+		<div class="control-set">
+			<button type="button" id="scan_show_values">{{ __('Values') }}</button>
+			<button type="button" id="scan_pause">{{ __('Pause') }}</button>
+			<span>
+				<label for="scan_bands">{{ __('Band') }}:</label>
+				<select id="scan_bands" autocomplete="off">
+					<option value="R">R</option>
+					<option value="L">L</option>
+					<option value="LR">L+R</option>
+					<option value="freq">{{ __('Freq') }}</option>
+				</select>
+			</span>
+			<span id="scan_freq_select" style="display:none">
+				<label for="scan_channel" class="screen-reader-text">{{ __('Channel') }}</label>
+				<select id="scan_channel" autocomplete="off"></select>
+				<label for="scan_freq" class="screen-reader-text">{{ __('Frequency') }}</label>
+				<input type="number" id="scan_freq" autocomplete="off">
+			</span>
+			<span>
+				<label for="scan_graph_type">{{ __('Graph type') }}:</label>
+				<select id="scan_graph_type" autocomplete="off">
+					<option value="line">{{ __('Line') }}</option>
+					<option value="bar">{{ __('Bar') }}</option>
+					<option value="both">{{ __('Line+Bar') }}</option>
+				</select>
+			</span>
+			<span>
+				<label for="scan_audio">{{ __('Audio') }}:</label>
+				<select id="scan_audio" autocomplete="off">
+					<option value="none">{{ __('None') }}</option>
+					<option value="peak">{{ __('Peak') }}</option>
+					<option value="all">{{ __('All') }}</option>
+				</select>
+			</span>
+			<span id="scan_sample_mode_select" style="display:none">
+				<label for="scan_sample_mode">{{ __('Sample mode') }}:</label>
+				<select id="scan_sample_mode" autocomplete="off">
+					<option value="scanner">{{ __('Scanner') }}</option>
+					<option value="race">{{ __('Race') }}</option>
+				</select>
+			</span>
+			<button type="button" id="scan_select_port">{{ __('Select Port') }}</button>
+		</div>
+		<div id="scan_values" style="display:none"></div>
 	</div>
 </div>
+
+<p id="scan_standalone">{{ __('Stand-alone scanner') }}: <a href="https://rotorhazard.com/scan" target="_blank" rel="noopener">https://rotorhazard.com/scan</a></p>
 
 </main>
 {% endblock %}

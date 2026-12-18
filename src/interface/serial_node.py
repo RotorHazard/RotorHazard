@@ -1,6 +1,7 @@
 '''RotorHazard hardware interface layer.'''
 import logging
 import os
+import select
 import serial # For serial comms
 import gevent
 import time
@@ -197,6 +198,8 @@ class SerialNode(Node):
            tries (at most every REOPEN_INTERVAL_SECS) to reopen it'''
         ser = self.serial
         if getattr(ser, 'rh_removed', False):  # port removed from configuration and closed
+            return False
+        if getattr(ser, 'rh_scan_hold', False):  # port in use by band scanner (see 'hold_port()')
             return False
         now = monotonic()
         if not getattr(ser, 'rh_reopen_pending', False):
@@ -440,6 +443,44 @@ class SerialNode(Node):
             except SERIAL_PORT_ERRORS as err:
                 self.node_log(interface, "Error sending text command '{}' on port {}: {}".format(line_str, self.serial.port, err))
             return None
+
+    def hold_port(self, hold_flag):
+        '''Reserves the serial port for 'raw_write()' and 'raw_read()' (no node I/O is done on it), or ends that'''
+        with self.io_lock:
+            self.serial.rh_scan_hold = hold_flag
+            if self.multi_curnode_index_holder:
+                self.multi_curnode_index_holder[0] = -1  # current multi-node index on processor is unknown
+
+    def raw_write(self, interface, data):
+        '''Writes to the reserved serial port; raises IOError if the port is lost'''
+        self._raw_io(interface, lambda: self.serial.write(data))
+
+    def raw_read(self, interface):
+        '''Returns the data received on the reserved serial port so far, without waiting (b'' if none);
+           raises IOError if the port is lost'''
+        def read_fn():
+            if is_url_port(self.serial.port):
+                sock = self.serial._socket
+                if not select.select([sock], [], [], 0)[0]:
+                    return b''
+                data = sock.recv(4096)
+                if not data:
+                    raise IOError("connection closed")
+                return data
+            count = self.serial.in_waiting
+            return self.serial.read(count) if count else b''
+        return self._raw_io(interface, read_fn)
+
+    def _raw_io(self, interface, io_fn):
+        with self.io_lock:
+            ser = self.serial
+            if getattr(ser, 'rh_removed', False) or getattr(ser, 'rh_reopen_pending', False):
+                raise IOError("Serial port '{}' is not available".format(ser.port))
+            try:
+                return io_fn()
+            except SERIAL_PORT_ERRORS as err:
+                self.handle_port_error(interface, err)
+                raise IOError(str(err))
 
     def set_restarted(self, ready_secs=BOOTLOADER_CHILL_TIME):
         '''Marks the node processor on the serial port as restarted (as by a reboot command): the port is not used

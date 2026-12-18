@@ -1221,6 +1221,12 @@ var rotorhazard = {
 	display_chan_freq: true, //shows node channel and frequency (Current Race page only)
 	hide_graphs: false, //hides RSSI graphs on Run page
 	display_late_laps_cur: false, //shows "late" laps on Current Race page
+	band_scan_bands: 'R',  // band(s) shown on Band Scanner page: 'R', 'L' or 'LR', or 'freq' for a single frequency
+	band_scan_freq: '',  // single frequency for Band Scanner page, with its channel name (if not entered as a number): 'R1:5658' or ':5700'
+	band_scan_graph: 'line',  // type of graph on Band Scanner page: 'line', 'bar' or 'both'
+	band_scan_audio: 'none',  // when to play the tone on Band Scanner page: 'none', 'peak' or 'all'
+	band_scan_sample_mode: 'scanner',  // sample mode on Band Scanner page with a local port: 'scanner' or 'race'
+	band_scan_port: '',  // local serial port used by Band Scanner page (empty to use the server's nodes)
 
 	min_lap: 0, // minimum lap time
 	admin: false, // whether to show admin options in nav
@@ -1301,7 +1307,13 @@ var rotorhazard = {
 		{ name: 'rotorhazard.display_time_first_pass', getVal: function() {return rotorhazard.display_time_first_pass;}, setVal: function(val) {rotorhazard.display_time_first_pass = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_laps_reversed', getVal: function() {return rotorhazard.display_laps_reversed;}, setVal: function(val) {rotorhazard.display_laps_reversed = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_chan_freq', getVal: function() {return rotorhazard.display_chan_freq;}, setVal: function(val) {rotorhazard.display_chan_freq = parseJsonStr(val);}, isAudio: false },
-		{ name: 'rotorhazard.display_late_laps_cur', getVal: function() {return rotorhazard.display_late_laps_cur;}, setVal: function(val) {rotorhazard.display_late_laps_cur = parseIntOrBoolean(val);}, isAudio: false }
+		{ name: 'rotorhazard.display_late_laps_cur', getVal: function() {return rotorhazard.display_late_laps_cur;}, setVal: function(val) {rotorhazard.display_late_laps_cur = parseIntOrBoolean(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_bands', getVal: function() {return rotorhazard.band_scan_bands;}, setVal: function(val) {rotorhazard.band_scan_bands = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_freq', getVal: function() {return rotorhazard.band_scan_freq;}, setVal: function(val) {rotorhazard.band_scan_freq = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_graph', getVal: function() {return rotorhazard.band_scan_graph;}, setVal: function(val) {rotorhazard.band_scan_graph = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_audio', getVal: function() {return rotorhazard.band_scan_audio;}, setVal: function(val) {rotorhazard.band_scan_audio = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_sample_mode', getVal: function() {return rotorhazard.band_scan_sample_mode;}, setVal: function(val) {rotorhazard.band_scan_sample_mode = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_port', getVal: function() {return rotorhazard.band_scan_port;}, setVal: function(val) {rotorhazard.band_scan_port = parseJsonStr(val);}, isAudio: false }
 	],
 	saveData: function() {
 		if (!supportsLocalStorage()) {

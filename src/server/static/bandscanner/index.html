@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="description" content="RotorHazard Band Scanner">
+	<meta name="google" content="notranslate">
+	<meta name="theme-color" content="#224873">
+	<title>Band Scanner: RotorHazard</title>
+	<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32x32.png?v=2">
+	<link rel="apple-touch-icon" sizes="180x180" href="images/apple-touch-icon.png?v=2">
+	<link rel="manifest" href="manifest.webmanifest">
+
+	<script type="text/javascript" src="lib/jquery-3.6.4.min.js"></script>
+	<script type="text/javascript" src="lib/magnific-inline-min.js"></script>
+	<script type="text/javascript" src="build_info.js"></script>
+	<script type="text/javascript" src="scan_config.js"></script>
+	<script type="text/javascript" src="scanner_local.js"></script>
+	<script type="text/javascript" src="scanner.js"></script>
+	<script type="text/javascript">
+		// stand-alone versions of what the scanner scripts use from the RotorHazard pages
+		function __(text) {
+			return text;
+		}
+		const rotorhazard = {
+			band_scan_bands: loadSetting('bands'),
+			band_scan_freq: loadSetting('freq'),
+			band_scan_port: loadSetting('port'),
+			band_scan_graph: loadSetting('graph'),
+			band_scan_audio: loadSetting('audio'),
+			band_scan_sample_mode: loadSetting('sample_mode'),
+			band_scan_theme: ['light', 'dark'].includes(loadSetting('theme')) ? loadSetting('theme') : '',  // (empty if automatic)
+			setTheme: function (theme) {
+				this.band_scan_theme = theme;
+				this.saveData();
+				applyTheme();
+			},
+			saveData: function () {
+				try {
+					localStorage['bandscanner.bands'] = JSON.stringify(this.band_scan_bands);
+					localStorage['bandscanner.freq'] = JSON.stringify(this.band_scan_freq);
+					localStorage['bandscanner.port'] = JSON.stringify(this.band_scan_port);
+					localStorage['bandscanner.sample_mode'] = JSON.stringify(this.band_scan_sample_mode);
+					localStorage['bandscanner.graph'] = JSON.stringify(this.band_scan_graph);
+					localStorage['bandscanner.audio'] = JSON.stringify(this.band_scan_audio);
+					localStorage['bandscanner.theme'] = JSON.stringify(this.band_scan_theme);
+				} catch (err) {
+				}
+			}
+		};
+		function loadSetting(name) {
+			try {
+				return JSON.parse(localStorage['bandscanner.' + name] || '""');
+			} catch (err) {
+				return '';
+			}
+		}
+
+		// sets the page to light or dark mode, as selected or (if automatic) as set in the browser
+		const browser_dark = window.matchMedia('(prefers-color-scheme: dark)');
+		function applyTheme() {
+			const theme = rotorhazard.band_scan_theme || (browser_dark.matches ? 'dark' : 'light');
+			document.documentElement.dataset.theme = theme;
+			$('footer img').attr('src', 'images/rotorhazard-logo.svg' + (theme == 'dark' ? '#dark' : ''));
+			document.dispatchEvent(new Event('themechange'));
+		}
+		browser_dark.addEventListener('change', applyTheme);
+		applyTheme();
+		$(document).ready(applyTheme);
+
+		let band_scanner = null;
+		$(document).ready(function () {
+			band_scanner = setupBandScanner(null, {}, SCAN_FREQS);
+		});
+
+		// sends 'check' or 'update' to the service worker, and returns (a promise for) its reply
+		async function askServiceWorker(request) {
+			const registration = await navigator.serviceWorker.ready;
+			return new Promise(function (resolve) {
+				const channel = new MessageChannel();
+				channel.port1.onmessage = event => resolve(event.data);
+				registration.active.postMessage(request, [channel.port2]);
+			});
+		}
+
+		// shows the 'Update' button if the files on the web server are different from the saved ones in use
+		const UPDATE_CHECK_MS = 60000;  // minimum time between checks
+		let update_check_time = null;
+		async function checkForUpdate() {
+			const now = Date.now();
+			if (document.hidden || !navigator.onLine || (update_check_time && now - update_check_time < UPDATE_CHECK_MS)) {
+				return;
+			}
+			update_check_time = now;
+			const changed = await askServiceWorker('check');
+			if (changed != null && !$('#update_app').prop('disabled')) {
+				$('#update_app').toggle(changed);
+			}
+		}
+
+		// ends scanning, so that the module is returned to normal use
+		function endScan() {
+			return Promise.race([band_scanner.stopLocalScan(), new Promise(resolve => setTimeout(resolve, 5000))]);
+		}
+
+		async function updateApp() {
+			const button = $('#update_app').prop('disabled', true).text('Updating...');
+			if (await askServiceWorker('update')) {
+				await endScan();
+				location.reload();
+			} else {
+				button.prop('disabled', false).text('Update failed, try again');
+			}
+		}
+
+		if ('serviceWorker' in navigator && window.isSecureContext && location.protocol != 'file:') {
+			navigator.serviceWorker.register('sw.js').catch(err => console.log('Service worker not registered: ' + err));
+			$(document).ready(function () {
+				$('#update_app').on('click', updateApp);
+				checkForUpdate();
+			});
+			document.addEventListener('visibilitychange', checkForUpdate);
+			window.addEventListener('online', checkForUpdate);
+			// (checks again if an earlier version of the service worker was in use)
+			navigator.serviceWorker.addEventListener('controllerchange', function () {
+				update_check_time = null;
+				checkForUpdate();
+			});
+		}
+
+		// shows the 'Close' button while the page is running as an installed app on a computer (the display mode is neither of
+		//  these while the window is full screen, which leaves the button as it was)
+		$(document).ready(function () {
+			const app_mode = window.matchMedia('(display-mode: standalone)');
+			const browser_mode = window.matchMedia('(display-mode: browser)');
+			function showCloseButton() {
+				if (app_mode.matches || browser_mode.matches) {
+					$('#close_app').toggle(app_mode.matches && !/Android|iPhone|iPad/i.test(navigator.userAgent));
+				}
+			}
+			app_mode.addEventListener('change', showCloseButton);
+			browser_mode.addEventListener('change', showCloseButton);
+			showCloseButton();
+			$('#close_app').on('click', async function () {
+				$(this).prop('disabled', true);
+				await endScan();
+				window.close();
+			});
+		});
+
+		// shows the 'Install' button while the browser says that the page can be installed as an app
+		let install_event = null;
+		window.addEventListener('beforeinstallprompt', function (event) {
+			install_event = event;
+			$('#install_app').show();
+		});
+		window.addEventListener('appinstalled', function () {
+			install_event = null;
+			$('#install_app').hide();
+		});
+		$(document).ready(function () {
+			$('#install_app').on('click', async function () {
+				if (install_event) {
+					const event = install_event;
+					install_event = null;  // (each one can only be used once)
+					$('#install_app').hide();
+					await event.prompt();
+				}
+			});
+		});
+	</script>
+
+	<link rel="stylesheet" href="lib/magnific-popup.css">
+	<link rel="stylesheet" href="standalone.css">
+	<link rel="stylesheet" href="scanner.css">
+</head>
+
+<body>
+	<header>
+		<span><img src="images/rotorhazard-icon.svg" alt=""> RotorHazard</span>
+		<span>
+			<button type="button" id="update_app" style="display:none">Update</button>
+			<button type="button" id="install_app" style="display:none">Install</button>
+		</span>
+	</header>
+	<main>
+
+	<div class="panel" id="scan_panel">
+		<div class="panel-header">
+			<h2>Band Scanner <button type="button" id="scan_info" title="Information" aria-label="Information">i</button></h2>
+		</div>
+		<div class="panel-content">
+			<p id="scan_node_select" style="display:none">
+				<label for="scan_node">Scan using:</label>
+				<select id="scan_node" autocomplete="off"></select>
+			</p>
+			<p id="scan_using" style="display:none"></p>
+			<canvas id="scan_graph"></canvas>
+			<div id="scan_status">
+				<div>
+					<span id="scan_message" style="display:none"></span>
+					<button type="button" id="scan_reconnect" style="display:none">Reconnect</button>
+				</div>
+				<div id="scan_peak"></div>
+			</div>
+			<div class="control-set">
+				<button type="button" id="scan_show_values">Values</button>
+				<button type="button" id="scan_pause">Pause</button>
+				<span>
+					<label for="scan_bands">Band:</label>
+					<select id="scan_bands" autocomplete="off">
+						<option value="R">R</option>
+						<option value="L">L</option>
+						<option value="LR">L+R</option>
+						<option value="freq">Freq</option>
+					</select>
+				</span>
+				<span id="scan_freq_select" style="display:none">
+					<label for="scan_channel" class="screen-reader-text">Channel</label>
+					<select id="scan_channel" autocomplete="off"></select>
+					<label for="scan_freq" class="screen-reader-text">Frequency</label>
+					<input type="number" id="scan_freq" autocomplete="off">
+				</span>
+				<span>
+					<label for="scan_graph_type">Graph type:</label>
+					<select id="scan_graph_type" autocomplete="off">
+						<option value="line">Line</option>
+						<option value="bar">Bar</option>
+						<option value="both">Line+Bar</option>
+					</select>
+				</span>
+				<span>
+					<label for="scan_audio">Audio:</label>
+					<select id="scan_audio" autocomplete="off">
+						<option value="none">None</option>
+						<option value="peak">Peak</option>
+						<option value="all">All</option>
+					</select>
+				</span>
+				<span id="scan_sample_mode_select" style="display:none">
+					<label for="scan_sample_mode">Sample mode:</label>
+					<select id="scan_sample_mode" autocomplete="off">
+						<option value="scanner">Scanner</option>
+						<option value="race">Race</option>
+					</select>
+				</span>
+				<button type="button" id="scan_select_port">Select Port</button>
+				<button type="button" id="close_app" style="display:none">Close</button>
+			</div>
+			<div id="scan_values" style="display:none"></div>
+		</div>
+	</div>
+
+	<p id="scan_docs"><a href="https://github.com/RotorHazard/RotorHazard/blob/main/doc/Band%20Scanner.md" target="_blank" rel="noopener">Documentation</a></p>
+
+	</main>
+
+	<footer>
+		<p>Powered by <a href="https://github.com/RotorHazard/RotorHazard/" target="_blank" rel="noopener"><img src="images/rotorhazard-logo.svg" alt="RotorHazard"></a></p>
+	</footer>
+</body>
+
+</html>
