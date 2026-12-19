@@ -1,0 +1,21 @@
+[
+	"index.html",
+	"manifest.webmanifest",
+	"build_info.js",
+	"scan_config.js",
+	"scanner.js",
+	"scanner_local.js",
+	"scanner.css",
+	"standalone.css",
+	"fonts/BarlowRH-Light.woff2",
+	"fonts/BarlowRH-Bold.woff2",
+	"lib/jquery-3.6.4.min.js",
+	"lib/magnific-inline-min.js",
+	"lib/magnific-popup.css",
+	"images/rotorhazard-icon.svg",
+	"images/rotorhazard-logo.svg",
+	"images/favicon-32x32.png",
+	"images/apple-touch-icon.png",
+	"images/android-chrome-192x192.png",
+	"images/android-chrome-512x512.png"
+]

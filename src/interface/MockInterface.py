@@ -121,7 +121,7 @@ class MockInterface(BaseHardwareInterface):
         self.marshal_type = getattr(provider, 'marshal_type', MarshalType.FULL_RSSI)
 
         for index, node in enumerate(self.nodes):
-            if node.frequency:
+            if node.frequency:  # (a node used by the band scanner also continues to be updated)
                 readtime = monotonic()
 
                 try:
@@ -196,6 +196,17 @@ class MockInterface(BaseHardwareInterface):
     #
     # External functions for setting data
     #
+
+    def scan_supported(self, node):
+        return True
+
+    def get_scan_levels(self):
+        '''Returns {frequency: current RSSI} of the nodes (of the first node, if several have the same frequency)'''
+        levels = {}
+        for node in self.nodes:
+            if node.frequency:
+                levels.setdefault(node.frequency, node.current_rssi)
+        return levels
 
     def set_frequency(self, node_index, frequency, *_args):
         node = self.nodes[node_index]

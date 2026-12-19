@@ -12,6 +12,7 @@
     - [Settings](#settings)
     - [Run](#run)
     - [Marshal](#marshal)
+    - [Band Scanner](#band-scanner)
 
 ## Initial Setup
 
@@ -399,6 +400,10 @@ A long press on the graph (half a second) switches the data points on or off. Wh
 "Commit changes" when you are finished adjusting the race data to save it to the database and update the race results.
 
 "Delete This Round" removes the selected round of the heat, for all pilots, after a confirmation. When a heat in a class using heat groups loses its only race, the heat can be raced again. The message shown after a round is deleted includes a "click here" link that restores the round, after a confirmation (or says why it can no longer be restored). Deleted rounds can also be restored later with "View Deleted Rounds" under [Data Management](#data-management) on the Format page.
+
+### Band Scanner
+
+Shows the signal level (RSSI) across the 5.8 GHz band as a bar graph, to find which channels are in use; see [Band Scanner](Band%20Scanner.md).
 
 <br/>
 

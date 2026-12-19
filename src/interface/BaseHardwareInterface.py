@@ -173,6 +173,33 @@ class BaseHardwareInterface(object):
         node.enter_at_timestamp = node.exit_at_timestamp = 0
         self.pass_record_callback(node, node.lap_timestamp, BaseHardwareInterface.LAP_SOURCE_MANUAL)  #pylint: disable=not-callable
 
+    #
+    # Band-scanner functions; an interface whose nodes can be used for scanning overrides these
+    #
+
+    def scan_supported(self, node):
+        '''Returns True if the node can be used by the band scanner'''
+        return False
+
+    def scan_begin(self, node):
+        '''Reserves the node for the band scanner (its wanted frequency stays in 'node.frequency')'''
+        node.scan_hold = True
+
+    def scan_tune(self, node, frequency):
+        '''Tunes the node's receiver for the band scanner'''
+
+    def scan_dwell_secs(self, node):
+        '''Returns the time from tuning until the RSSI belongs to the new frequency'''
+        return 0.035
+
+    def scan_read_rssi(self, node):
+        '''Returns the node's RSSI for the band scanner, or None if not available'''
+        return None
+
+    def scan_end(self, node):
+        '''Returns the node from the band scanner to normal use, restoring its settings'''
+        node.scan_hold = False
+
     def set_race_status(self, race_status):
         self.race_status = race_status
 

@@ -1221,6 +1221,8 @@ var rotorhazard = {
 	display_chan_freq: true, //shows node channel and frequency (Current Race page only)
 	hide_graphs: false, //hides RSSI graphs on Run page
 	display_late_laps_cur: false, //shows "late" laps on Current Race page
+	band_scan_bands: 'R',  // band(s) shown on Band Scanner page: 'R', 'L' or 'LR'
+	band_scan_port: '',  // local serial port used by Band Scanner page (empty to use the server's nodes)
 
 	min_lap: 0, // minimum lap time
 	admin: false, // whether to show admin options in nav
@@ -1301,7 +1303,9 @@ var rotorhazard = {
 		{ name: 'rotorhazard.display_time_first_pass', getVal: function() {return rotorhazard.display_time_first_pass;}, setVal: function(val) {rotorhazard.display_time_first_pass = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_laps_reversed', getVal: function() {return rotorhazard.display_laps_reversed;}, setVal: function(val) {rotorhazard.display_laps_reversed = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_chan_freq', getVal: function() {return rotorhazard.display_chan_freq;}, setVal: function(val) {rotorhazard.display_chan_freq = parseJsonStr(val);}, isAudio: false },
-		{ name: 'rotorhazard.display_late_laps_cur', getVal: function() {return rotorhazard.display_late_laps_cur;}, setVal: function(val) {rotorhazard.display_late_laps_cur = parseIntOrBoolean(val);}, isAudio: false }
+		{ name: 'rotorhazard.display_late_laps_cur', getVal: function() {return rotorhazard.display_late_laps_cur;}, setVal: function(val) {rotorhazard.display_late_laps_cur = parseIntOrBoolean(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_bands', getVal: function() {return rotorhazard.band_scan_bands;}, setVal: function(val) {rotorhazard.band_scan_bands = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.band_scan_port', getVal: function() {return rotorhazard.band_scan_port;}, setVal: function(val) {rotorhazard.band_scan_port = parseJsonStr(val);}, isAudio: false }
 	],
 	saveData: function() {
 		if (!supportsLocalStorage()) {

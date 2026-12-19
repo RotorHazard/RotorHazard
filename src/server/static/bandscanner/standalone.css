@@ -1,0 +1,182 @@
+/* Styles for the stand-alone Band Scanner page, similar to those of the RotorHazard pages */
+
+@font-face {
+	font-family: 'Barlow';
+	font-style: normal;
+	font-weight: 400;
+	src: url('fonts/BarlowRH-Light.woff2') format('woff2');
+}
+@font-face {
+	font-family: 'Barlow';
+	font-style: normal;
+	font-weight: 700;
+	src: url('fonts/BarlowRH-Bold.woff2') format('woff2');
+}
+
+html {
+	background: #fff;
+	color: #000;
+	font-family: 'Barlow', sans-serif;
+	font-variant-numeric: tabular-nums;
+}
+body {
+	font-size: 1.2em;
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+}
+body > header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	background: #000;
+	color: #fff;
+	padding: 0.5rem;
+	line-height: 1;
+	position: sticky;
+	top: 0;
+	z-index: 150;
+}
+body > header img {
+	height: 1em;
+	vertical-align: -0.1em;
+}
+body > header button {
+	font-size: 0.8em;
+	min-height: 0;
+	padding: 0.15em 0.6em;
+}
+main {
+	padding: 0 0.5em 0.25em;
+}
+#scan_docs {
+	margin: 0.75em 0 0;
+	text-align: center;
+	font-size: 0.85em;
+}
+footer {
+	margin-top: auto;
+	text-align: center;
+	font-size: 0.75em;
+}
+footer img {
+	height: 2.5em;
+	margin: 0 0.25em;
+	vertical-align: -0.75em;
+}
+h2 {
+	margin: 0;
+	padding: 0.25rem 0.5rem;
+	font-weight: 500;
+	background: hsl(212, 55%, 46.7%);
+	color: #fff;
+}
+.panel-content {
+	padding: 1em 0;
+}
+.control-set {
+	text-align: center;
+}
+.control-set > * {
+	margin-bottom: 0.5rem;
+}
+.control-set > * + * {
+	margin-left: 0.5rem;
+}
+.control-set #close_app {
+	margin-left: 1.5rem;
+}
+button, select {
+	border: solid 0.125em hsl(212, 55%, 29.2%);
+	border-radius: 0.25rem;
+	padding: 0.25em 0.5em;
+	min-height: 2em;
+	color: #fff;
+	font-size: inherit;
+	font-family: inherit;
+	cursor: pointer;
+	vertical-align: middle;
+	background: linear-gradient(to bottom, hsl(212, 55%, 46.7%) 0%, hsl(212, 55%, 29.2%) 100%);
+}
+option {
+	background: hsl(212, 55%, 29.2%);
+	color: #fff;
+}
+button:disabled, select:disabled {
+	border-color: hsl(225, 1.8%, 43.5%);
+	color: hsl(225, 1.8%, 10%);
+	background: linear-gradient(to bottom, hsl(225, 1.8%, 80%) 0%, hsl(225, 1.8%, 40%) 100%);
+	cursor: default;
+}
+table {
+	border-collapse: collapse;
+	min-width: 100%;
+	border: solid 1px #d1d3d4;
+}
+th, td {
+	padding: 0.25em;
+	border-top: solid 1px #d1d3d4;
+}
+th {
+	white-space: nowrap;
+}
+.table-wrap {
+	overflow-x: auto;
+}
+.screen-reader-text {
+	clip: rect(1px, 1px, 1px, 1px);
+	position: absolute;
+}
+
+/* port selection popup */
+.popup {
+	position: relative;
+	background: #fff;
+	color: #000;
+	max-width: min(40em, calc(100% - 2rem));
+	margin: 1rem auto;
+}
+.scan-info-popup {
+	max-width: min(34em, calc(100% - 2rem));
+}
+.popup h2 {
+	padding-right: 2.5rem;
+}
+.popup-content {
+	padding: 1rem;
+}
+.serial-port-list-table th, .serial-port-list-table td {
+	text-align: left;
+	vertical-align: middle;
+}
+.serial-port-list-table td:last-child {
+	white-space: nowrap;
+}
+.serial-port-list-table code {
+	word-break: break-all;
+}
+.mfp-close {
+	color: #fff;
+	width: 2.4rem;
+	height: 1em;
+	font-size: 1.2rem;
+	line-height: 1;
+	font-family: inherit;
+	font-weight: bold;
+}
+.mfp-close-btn-in .mfp-close {
+	color: #fff;
+}
+
+/* dark mode (the page sets 'data-theme') */
+html[data-theme=dark], html[data-theme=dark] .popup {
+	background: #333;
+	color: #fff;
+}
+html[data-theme=dark] :is(table, th, td) {
+	border-color: #4c4c4c;
+}
+html[data-theme=dark] a {
+	color: hsl(212, 80%, 75%);
+}

@@ -2,7 +2,9 @@
 
 An ESP32-C5 module running [Widscan58](https://github.com/CapnBry/widscan58) firmware acts as an 8-node receiver for RotorHazard: the ESP32-C5's dual-band Wi-Fi radio scans the 5.8 GHz video channels, so no RX5808 modules are needed. The module appears to the server as a serial multi-node with eight seats, and its frequencies and EnterAt/ExitAt levels are set in RotorHazard as for other nodes.
 
-A C5 running Widscan58 and connected to the user's local system can also be used as a band scanner. You can access this tool through the "..." menu in RotorHazard under "Widscan58 tools". (It cannot be used this way over a network, or simultaneously for scanning and race timing.) This tool is installable for offline use as a PWA (Progressive Web App).
+When a module is connected to the server (via USB or a network), the [Band Scanner](Band%20Scanner.md) page uses it to scan the 5.8 GHz band, when it is not in use by a race. The page can also use a module plugged into the computer running the browser; see [Using a Node on the Local Computer](Band%20Scanner.md#using-a-node-on-the-local-computer).
+
+A C5 running Widscan58 and connected to the user's local system can also be used with the Widscan58 band scanner. You can access this tool through the "..." menu in RotorHazard under "Widscan58 tools". (It cannot be used this way over a network, or simultaneously for scanning and race timing.) This tool is installable for offline use as a PWA (Progressive Web App).
 
 <a href="img/ESP32-C5-Zero_20261212_1.jpg"><img src="img/ESP32-C5-Zero_20261212_1.jpg" alt="ESP32-C5-Zero connected to a Liva Q1D MiniPC" width="500"></a>
 

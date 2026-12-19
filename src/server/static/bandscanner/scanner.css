@@ -1,0 +1,25 @@
+/* Band Scanner page styles, used by the RotorHazard page and the stand-alone one */
+
+#scan_panel { max-width: 70em; margin-left: auto; margin-right: auto; }
+/* (height is from the window size, so that it does not change when a scrollbar is shown) */
+#scan_graph { display: block; width: 100%; height: max(220px, min(42vw, 29.4em, 60vh)); }
+/* (the message and the peak use the same space, so that the page height does not change when either is shown) */
+#scan_status { min-height: 2em; margin: 0.5em 0; }
+@media (max-width: 640px) {
+	#scan_status { min-height: 3em; }  /* (room for two lines) */
+}
+#scan_status > div:first-child { display: flex; align-items: center; }
+#scan_peak { font-size: 1.2em; }
+#scan_message { margin-right: 0.5em; font-weight: bold; }
+#scan_node_select, #scan_using { margin-top: 0; }
+#scan_node { width: auto; margin-left: 0.5rem; }
+.control-set label[for=scan_bands] { margin-left: 2rem; }
+.control-set #scan_select_port { margin-left: 2rem; }
+#scan_values { margin-top: 1em; }
+#scan_values table { display: inline-table; vertical-align: top; width: 11.5em; min-width: 0; margin: 0 1em 1em 0; }
+#scan_values td, #scan_values th { padding: 0.1em 0.5em; text-align: right; }
+#scan_values .scan-peak { background: #0d0; color: #000; }
+#scan_standalone { margin: 2em 0 0; text-align: center; font-size: 0.85em; }
+#scan_panel .panel-header h2 { display: flex; justify-content: space-between; align-items: center; }
+#scan_info { width: 1.6em; height: 1.6em; min-height: 0; margin: 0 0.25em; padding: 0; border: solid 2px #fff; border-radius: 50%;
+	background: transparent; color: #fff; font-size: 1rem; font-weight: bold; line-height: 1; }
