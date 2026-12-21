@@ -1,6 +1,7 @@
 '''Primary Race management class'''
 
 import copy
+import os
 import Config
 import RHRace
 import RHTimeFns
@@ -105,6 +106,17 @@ class ServerState:
     # PLUGIN STATUS
     plugins = None
     mock_nodes = 0
+
+    def get_num_mock_nodes(self, config_value=None):
+        '''Returns the number of mock nodes to use: the largest of the 'MOCK_NODES' setting (or the given value), the
+           minimum set at startup (command line or plugin) and the 'RH_NODES' environment variable'''
+        if config_value is None:
+            config_value = self._racecontext.serverconfig.get_item_int('GENERAL', 'MOCK_NODES')
+        try:
+            env_value = int(os.environ.get('RH_NODES', 0))
+        except ValueError:
+            env_value = 0
+        return max(config_value, self.mock_nodes, env_value, 0)
 
     _info_html = None
 

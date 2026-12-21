@@ -1712,7 +1712,7 @@ These methods are accessed via `RHAPI.interface`
 
 #### interface.seats
 _Read only_
-Hardware interface information. Returns `list[Node]`. Each seat's `provider_type` is the `InterfaceType` of the interface it belongs to (see `interface.seat_provider_type`), and `provider` is that interface object.
+Hardware interface information. Returns `list[Node]`. Each seat's `provider_type` is the `InterfaceType` of the interface it belongs to (see `interface.seat_provider_type`), and `provider` is that interface object. Seats can be added or removed while the server runs (when serial ports or the number of mock nodes are changed); `Evt.NODES_CHANGE` is then triggered, with `num_nodes`, `added` and `removed` (numbers of seats).
 
 #### interface.seat_enter_at_set(seat_index, level)
 Set the EnterAt level of a seat on the live node, as the Settings page does: the level is stored in the current profile and broadcast to all clients. No return value.

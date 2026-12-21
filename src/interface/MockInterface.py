@@ -39,15 +39,34 @@ class MockInterface(BaseHardwareInterface):
         self.signal_provider = None
         self.signal_fallback = False  # whether the setting names an unregistered signal
         self.signal_error_logged = False
-        # i2c_addrs = [8, 10, 12, 14, 16, 18, 20, 22] # Software limited to 8 nodes
         for index in range(int(kwargs['num_nodes'])):
-            node = Node() # New node instance
-            node.i2c_addr = 2 * index + 8 # Set current loop i2c_addr
-            node.index = index
-            node.api_valid_flag = True
-            node.enter_at_level = 90
-            node.exit_at_level = 80
-            self.nodes.append(node) # Add new node to RHInterface
+            self.nodes.append(self._new_node(index))
+
+    def _new_node(self, index):
+        node = Node() # New node instance
+        node.i2c_addr = 2 * index + 8 # Set current loop i2c_addr
+        node.index = index
+        node.api_valid_flag = True
+        node.enter_at_level = 90
+        node.exit_at_level = 80
+        return node
+
+    def add_mock_nodes(self, count, api_level):
+        '''Adds the given number of mock nodes after the others; returns the new nodes'''
+        new_nodes = []
+        for index in range(len(self.nodes), len(self.nodes) + count):
+            node = self._new_node(index)
+            node.api_level = api_level
+            new_nodes.append(node)
+        self.nodes = self.nodes + new_nodes  # (new list, as the update loop may be going through the nodes)
+        return new_nodes
+
+    def remove_mock_nodes(self, count):
+        '''Removes the given number of mock nodes from the end; returns the removed nodes'''
+        count = min(count, len(self.nodes))
+        removed_nodes = self.nodes[len(self.nodes) - count:]
+        self.nodes = self.nodes[:len(self.nodes) - count]
+        return removed_nodes
 
 
     #
@@ -80,6 +99,7 @@ class MockInterface(BaseHardwareInterface):
                 entry = MockSignal.get_signal('0')
             if self.signal_provider:
                 self.signal_provider.stop()
+            self.clear_node_outputs()
             self.signal_name = name
             self.signal_fallback = entry.name != name
             self.signal_provider = entry.provider
@@ -87,6 +107,18 @@ class MockInterface(BaseHardwareInterface):
             logger.info("Mock node signal: {}".format(entry.label))
             self.signal_provider.start()
         return self.signal_provider
+
+    def clear_node_outputs(self):
+        '''Sets the nodes' RSSI to zero and ends any crossing in progress'''
+        cross_list = []
+        for node in self.nodes:
+            node.current_rssi = 0
+            if node.crossing_flag:
+                node.crossing_flag = False
+                node.exit_at_timestamp = monotonic()
+                if callable(self.node_crossing_callback):
+                    cross_list.append(node)
+        self.process_crossings(cross_list)
 
     def set_race_status(self, race_status):
         super().set_race_status(race_status)

@@ -1045,7 +1045,7 @@ def on_cluster_event_trigger(data):
 
     evtArgs.pop('RACE', None) # remove race if exists
 
-    if evtName not in [Evt.STARTUP,  Evt.RACE_START, Evt.LED_SET_MANUAL]:
+    if evtName not in [Evt.STARTUP,  Evt.RACE_START, Evt.LED_SET_MANUAL, Evt.NODES_CHANGE]:
         Events.trigger(evtName, evtArgs)
     # special handling for LED Control via primary timer
     elif 'effect' in evtArgs and RaceContext.led_manager.isEnabled():
@@ -3249,6 +3249,19 @@ def on_set_config(data):
             set(data['value'] or []) != set(old_serial_ports):
         logger.info("Serial ports change rejected because a race is in progress or not yet saved")
         return {'rejected': 'race'}  # (returned via ack callback)
+    mock_nodes_flag = (data['section'] == 'GENERAL' and data['key'] == 'MOCK_NODES')
+    if mock_nodes_flag:
+        try:
+            new_count = RaceContext.serverstate.get_num_mock_nodes(int(data['value'] or 0))
+        except (TypeError, ValueError):
+            new_count = None
+        mock_interface = RaceContext.interface.get_mock_interface()
+        if new_count is not None and RaceContext.race.race_status != RaceStatus.READY and \
+                new_count != (len(mock_interface.nodes) if mock_interface else 0):
+            logger.info("Mock nodes change rejected because a race is in progress or not yet saved")
+            RaceContext.rhui.emit_priority_message(__('Mock nodes cannot be added or removed while a race is running or not yet saved. Save or discard the race first, then try again.'), \
+                                                   False, nobroadcast=True)
+            return {'rejected': 'race'}  # (returned via ack callback)
     serial_ports_flag = (data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS')
     if not serial_ports_flag:  # (serial ports are saved after the connection check below)
         RaceContext.serverconfig.set_item(data['section'], data['key'], data['value'])
@@ -3265,6 +3278,12 @@ def on_set_config(data):
             serial_ports_result = set_serial_ports_config(old_serial_ports, data)
         if serial_ports_result['restart']:
             RaceContext.serverstate.set_restart_required()
+    if mock_nodes_flag:
+        with SERIAL_PORTS_LOCK:
+            num_mocks = apply_mock_nodes_change(request.sid)  # refreshes the other pages
+        if num_mocks != RaceContext.serverconfig.get_item_int('GENERAL', 'MOCK_NODES'):
+            RaceContext.rhui.emit_priority_message(__('The number of mock nodes is {0}, the minimum set when the server was started.').format(num_mocks), \
+                                                   False, nobroadcast=True)
     if data['section'] == 'GENERAL' and data['key'] == 'ADMIN_SOCKET_AUTH':
         AdminAuth.set_admin_socket_auth_enabled(data['value'])
     if data['section'] == 'GENERAL' and data['key'] == 'DEBUG' and data['value'] is False:
@@ -4660,7 +4679,7 @@ def _do_init_rh_interface():
                 logger.info("Unable to import library for serial node(s) - is 'pyserial' installed?")
                 return False
 
-        num_mocks = max(RaceContext.serverconfig.get_item_int('GENERAL', 'MOCK_NODES'), RaceContext.serverstate.mock_nodes, int(os.environ.get('RH_NODES', 0)), 0)
+        num_mocks = RaceContext.serverstate.get_num_mock_nodes()
 
         if num_mocks > 0:
             interfaceModule = importlib.import_module('MockInterface')
@@ -4686,6 +4705,48 @@ def _do_init_rh_interface():
 # returns "add nodes" message text, with a link that opens the 'Select Nodes' popup
 def addNodesMsgStr():
     return __("add nodes using the") + " <a href=\"#\" class=\"select-nodes-link\">" + __("Select Nodes") + "</a> " + __("function")
+
+def apply_mock_nodes_change(skip_sid=None):
+    '''Adds or removes mock nodes to match the mock-node count, without a restart; returns the number of mock nodes.
+       Other pages are refreshed to show the change, except the client with the session id 'skip_sid' (if given).'''
+    target_count = RaceContext.serverstate.get_num_mock_nodes()
+    mock_interface = RaceContext.interface.get_mock_interface()
+    current_count = len(mock_interface.nodes) if mock_interface else 0
+    if target_count == current_count:
+        return current_count
+    with RaceContext.rhdata.get_db_session_handle():
+        new_nodes, removed_nodes = RaceContext.interface.set_mock_node_count(target_count, NODE_API_BEST, \
+            lambda: importlib.import_module('MockInterface').get_hardware_interface( \
+                config=RaceContext.serverconfig, num_nodes=0, **HardwareHelpers))
+        apply_nodes_change(removed_nodes, new_nodes)
+    logger.info("Mock nodes changed from {} to {}; number of nodes now {}".format( \
+                current_count, target_count, RaceContext.race.num_nodes))
+    RaceContext.rhui.emit_refresh_page(skip_sid=skip_sid)
+    return target_count
+
+def apply_nodes_change(removed_nodes, new_nodes, update_messages_fn=None):
+    '''Updates the seats, race state and server info after nodes were added or removed at runtime (call within a
+       database session); 'update_messages_fn' is called once the number of nodes is updated'''
+    RaceContext.interface.add_callbacks()
+    RaceContext.interface.reindex_nodes()
+    RaceContext.race.num_nodes = len(RaceContext.interface.nodes)
+    if update_messages_fn:
+        update_messages_fn()
+    if RaceContext.race.num_nodes > 0:
+        RaceContext.rhui.clear_ui_message('node')
+    elif not (RaceContext.rhui.is_ui_message_set('stm32') or RaceContext.rhui.is_ui_message_set('node-port')):
+        RaceContext.rhui.set_ui_message('node', noNodesFoundMsgStr(), header='Warning', subclass='none')
+    init_race_state()
+    RaceContext.race.updateSeatColors()
+    if BACKGROUND_THREADS_ENABLED:
+        RaceContext.interface.start()
+    buildServerInfo()
+    RHAPI.server_info = RaceContext.serverstate.info_dict
+    Events.trigger(Evt.NODES_CHANGE, {
+        'num_nodes': RaceContext.race.num_nodes,
+        'added': len(new_nodes),
+        'removed': len(removed_nodes),
+        })
 
 # returns the "no receiver nodes found" UI message, with a link that opens the 'Select Nodes' popup
 def noNodesFoundMsgStr():
@@ -4933,22 +4994,9 @@ def apply_serial_ports_change(old_ports, new_ports):
                             seat_nodes[0].serial.port, lost_port))
             RaceContext.interface.add_nodes(rh_interface, [node for node in new_nodes if \
                             not any(node is seat_node for _, _, seat_nodes in replaced for seat_node in seat_nodes)])
-            RaceContext.interface.add_callbacks()
-            RaceContext.interface.reindex_nodes()
-            RaceContext.race.num_nodes = len(RaceContext.interface.nodes)
-            update_missing_ports_message(configured_ports)  # update for number of nodes
             if new_nodes:
                 RaceContext.rhui.clear_ui_message('stm32')  # clear "unable to communicate with node processor" warning
-            if RaceContext.race.num_nodes > 0:
-                RaceContext.rhui.clear_ui_message('node')
-            elif not (RaceContext.rhui.is_ui_message_set('stm32') or RaceContext.rhui.is_ui_message_set('node-port')):
-                RaceContext.rhui.set_ui_message('node', noNodesFoundMsgStr(), header='Warning', subclass='none')
-            init_race_state()
-            RaceContext.race.updateSeatColors()
-            if BACKGROUND_THREADS_ENABLED:
-                RaceContext.interface.start()
-            buildServerInfo()
-            RHAPI.server_info = RaceContext.serverstate.info_dict
+            apply_nodes_change(removed_nodes, new_nodes, lambda: update_missing_ports_message(configured_ports))
         logger.info("Serial ports changed (removed: {}, added: {}); {} node(s) removed, {} added, number of nodes now {}".format( \
                     removed_ports, added_ports, len(removed_nodes), len(new_nodes), RaceContext.race.num_nodes))
         RaceContext.rhui.emit_refresh_page()

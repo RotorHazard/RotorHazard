@@ -190,8 +190,7 @@ class Config:
                 'FORCE_S32_BPILL_FLAG',
                 'SHUTDOWN_BUTTON_GPIOPIN',
                 'SHUTDOWN_BUTTON_DELAYMS',
-                'DB_AUTOBKP_NUM_KEEP',
-                'MOCK_NODES'
+                'DB_AUTOBKP_NUM_KEEP'
             ],
             'LOGGING': [
                 'CONSOLE_LEVEL',

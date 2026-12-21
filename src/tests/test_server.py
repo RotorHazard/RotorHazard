@@ -527,6 +527,68 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), expected)
                 self.assertEqual(calls[1], (calls[0][1], expected))
 
+    def test_mock_nodes_change_without_restart(self):
+        serverstate = server.RaceContext.serverstate
+        gen_config = server.RaceContext.serverconfig.config['GENERAL']
+        counts = []
+        server.Events.on(Evt.NODES_CHANGE, 'test_nodes_change', lambda args: counts.append(
+            (args['num_nodes'], args['added'], args['removed'])), priority=50)
+        self.addCleanup(server.Events.off, Evt.NODES_CHANGE, 'test_nodes_change')
+        def restore():
+            gen_config['MOCK_NODES'] = 0
+            server.apply_mock_nodes_change()  # (back to the RH_NODES count)
+        self.addCleanup(restore)
+        def set_mocks(count):
+            self.client.emit('set_config', {'section': 'GENERAL', 'key': 'MOCK_NODES', 'value': count})
+            return len(server.RaceContext.interface.nodes)
+        serverstate.clear_restart_required()
+        with mock.patch.dict(os.environ, {'RH_NODES': '0'}), mock.patch.object(serverstate, 'mock_nodes', 0):
+            self.assertEqual(set_mocks(3), 3)
+            self.assertEqual(set_mocks(5), 5)
+            self.assertEqual(server.RaceContext.race.num_nodes, 5)
+            self.assertEqual([node.index for node in server.RaceContext.interface.nodes], list(range(5)))
+            self.assertEqual(set_mocks(0), 0)
+            self.assertTrue(server.RaceContext.rhui.is_ui_message_set('node'))
+            self.assertEqual(set_mocks(2), 2)
+            self.assertFalse(server.RaceContext.rhui.is_ui_message_set('node'))
+            self.assertEqual(counts, [(3, 0, 5), (5, 2, 0), (0, 0, 5), (2, 2, 0)])  # (from the 8 at startup)
+            self.assertFalse(serverstate.restart_required)
+            # not changed while a race is running
+            with mock.patch.object(server.RaceContext.race, 'race_status', RaceStatus.RACING):
+                self.assertEqual(set_mocks(4), 2)
+            self.assertEqual(gen_config['MOCK_NODES'], 2)
+        # a higher minimum set at startup (here RH_NODES) is kept
+        self.assertEqual(set_mocks(1), int(os.environ['RH_NODES']))
+
+    def test_nodes_change_not_triggered_from_primary(self):
+        counts = []
+        server.Events.on(Evt.NODES_CHANGE, 'test_forwarded', lambda args: counts.append(args), priority=50)
+        self.addCleanup(server.Events.off, Evt.NODES_CHANGE, 'test_forwarded')
+        others = []
+        server.Events.on('testForwardedEvent', 'test_forwarded', lambda args: others.append(args), priority=50)
+        self.addCleanup(server.Events.off, 'testForwardedEvent', 'test_forwarded')
+        self.client.emit('cluster_event_trigger', {'evt_name': Evt.NODES_CHANGE,
+                                                   'evt_args': json.dumps({'num_nodes': 3, 'added': 1, 'removed': 0})})
+        self.client.emit('cluster_event_trigger', {'evt_name': 'testForwardedEvent', 'evt_args': json.dumps({})})
+        self.assertEqual(counts, [])
+        self.assertEqual(len(others), 1)  # (other events are triggered)
+
+    def test_mock_nodes_change_refreshes_other_pages(self):
+        gen_config = server.RaceContext.serverconfig.config['GENERAL']
+        other_client = server.SOCKET_IO.test_client(server.APP)
+        self.addCleanup(other_client.disconnect)
+        def restore():
+            gen_config['MOCK_NODES'] = 0
+            server.apply_mock_nodes_change()
+        self.addCleanup(restore)
+        self.client.get_received()
+        other_client.get_received()
+        self.client.emit('set_config', {'section': 'GENERAL', 'key': 'MOCK_NODES', 'value': 12})
+        self.assertEqual(len(server.RaceContext.interface.nodes), 12)
+        refreshed = lambda client: any(resp['name'] == 'refresh_page' for resp in client.get_received())
+        self.assertFalse(refreshed(self.client))  # (the page that made the change)
+        self.assertTrue(refreshed(other_client))
+
     def test_lost_port_warning(self):
         import util.SerialPortInfo as SerialPortInfo
         rhui = server.RaceContext.rhui
@@ -581,6 +643,25 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(server.RHAPI.API_VERSION_MAJOR, 1)
         self.assertEqual(server.RHAPI.API_VERSION_MINOR, 13)
         self.assertEqual(server.RHAPI.__, server.RHAPI.language.__)
+
+    def test_mock_signal_change_clears_outputs(self):
+        import MockInterface
+        gen_config = server.RaceContext.serverconfig.config['GENERAL']
+        intf = MockInterface.MockInterface(config=server.RaceContext.serverconfig, num_nodes=2)
+        crossings = []
+        intf.node_crossing_callback = lambda node: crossings.append((node.index, node.crossing_flag))
+        with mock.patch.dict(gen_config, {'MOCK_NODE_SIGNAL': 2}):  # (Simulated)
+            intf.get_signal_provider()
+        for node in intf.nodes:
+            node.current_rssi = 120
+        intf.nodes[1].crossing_flag = True
+        with mock.patch.dict(gen_config, {'MOCK_NODE_SIGNAL': 0}):  # (None)
+            intf.get_signal_provider()
+            gevent.sleep(0)  # (crossing callbacks run on greenlets)
+        self.assertEqual([node.current_rssi for node in intf.nodes], [0, 0])
+        self.assertEqual([node.crossing_flag for node in intf.nodes], [False, False])
+        self.assertEqual(crossings, [(1, False)])
+        intf.stop()
 
     def test_interface_api_add_kept(self):
         # an interface a plugin adds while loading must survive the server's interface setup

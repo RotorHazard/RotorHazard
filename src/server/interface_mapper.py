@@ -72,6 +72,28 @@ class InterfaceMapper:
             )
             insert_idx += 1
 
+    def get_mock_interface(self):
+        '''Returns the mock-node interface, or None if there is none'''
+        return next((ifmeta.interface for ifmeta in self._interface_map if ifmeta.type == InterfaceType.MOCK), None)
+
+    def set_mock_node_count(self, count, api_level, create_interface_fn):
+        '''Adds or removes mock nodes to give the given number, creating the mock interface with
+           'create_interface_fn()' if there is none; returns (new nodes, removed nodes)'''
+        mock_interface = self.get_mock_interface()
+        current_count = len(mock_interface.nodes) if mock_interface else 0
+        if count > current_count:
+            if mock_interface is None:
+                mock_interface = create_interface_fn()
+                self.add_interface(mock_interface, InterfaceType.MOCK, {'api_level': api_level, 'num_nodes': 0})
+            new_nodes = mock_interface.add_mock_nodes(count - current_count, api_level)
+            self.add_nodes(mock_interface, new_nodes)
+            return new_nodes, []
+        if count < current_count:
+            removed_nodes = mock_interface.remove_mock_nodes(current_count - count)
+            self.remove_nodes(removed_nodes)
+            return [], removed_nodes
+        return [], []
+
     def replace_nodes(self, old_nodes, new_nodes):
         '''Puts nodes that were added at runtime into the seats of nodes that were removed from the same interface
            (starting at the first removed node's seat)'''
