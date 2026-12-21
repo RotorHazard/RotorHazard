@@ -119,8 +119,19 @@ class RHRace():
         self.clear_results()
 
 
+    def check_scheduled_race(self, time_now):
+        if not self.scheduled:
+            return
+
+        # Never force a save or reject an unfinished race ahead of the deadline.
+        ready = self.race_status == RaceStatus.READY
+        lead = float(self._racecontext.serverconfig.get_item('GENERAL', 'SYNC_LEADTIME_SECS')) if ready else 0
+        if time_now >= self.scheduled_time - lead:
+            self.scheduled = False
+            self.stage(from_scheduler=True, scheduled_stage_time=self.scheduled_time if ready else None)
+
     @catchLogExceptionsWrapper
-    def stage(self, data=None, immediate=False, from_scheduler=False):
+    def stage(self, data=None, immediate=False, from_scheduler=False, scheduled_stage_time=None):
         # need to show alert via spawn in case a clear-messages event was just triggered
         if request:
             @catchLogExceptionsWrapper
@@ -336,7 +347,11 @@ class RHRace():
                         if staging_random_ms % 1000:
                             staging_tones += 1
 
-                    self.stage_time_monotonic = monotonic() + stage_signal_leadtime
+                    if scheduled_stage_time is None:
+                        self.stage_time_monotonic = monotonic() + stage_signal_leadtime
+                    else:
+                        # Setup has already consumed part of the lead. Never backdate a late start.
+                        self.stage_time_monotonic = max(monotonic(), scheduled_stage_time)
                     self.start_time_monotonic = self.stage_time_monotonic + (staging_total_ms / 1000 )
 
                 self.start_time_epoch_ms = self._racecontext.serverstate.monotonic_to_epoch_millis(self.start_time_monotonic)

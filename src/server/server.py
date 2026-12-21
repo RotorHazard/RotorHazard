@@ -4225,11 +4225,7 @@ def heartbeat_thread_function():
                 heartbeat_thread_function.last_lost_check_time = time_now
                 check_lost_serial_ports()
 
-            # check if race is to be started
-            if RaceContext.race.scheduled:
-                if time_now > RaceContext.race.scheduled_time:
-                    RaceContext.race.scheduled = False
-                    RaceContext.race.stage(from_scheduler=True)
+            RaceContext.race.check_scheduled_race(time_now)
 
             # if any comm errors then log them (at defined intervals; faster if debug mode)
             if time_now > heartbeat_thread_function.last_error_rep_time + \
