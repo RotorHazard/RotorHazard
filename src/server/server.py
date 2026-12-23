@@ -2978,7 +2978,7 @@ def on_resave_laps(data):
     logger.info(message)
 
     # run adaptive calibration
-    if RaceContext.serverconfig.get_item_int('TIMING', 'calibrationMode'):
+    if RaceContext.serverconfig.get_item_int('TIMING', 'calibrationMode') in [1, 2]:
         RaceContext.calibration.auto_calibrate()
 
     # spawn thread for updating results caches
@@ -4241,6 +4241,11 @@ def heartbeat_thread_function():
                 # emit display status with offset
                 if RaceContext.vrx_manager and RaceContext.vrx_manager.isEnabled():
                     RaceContext.rhui.emit_vrx_list()
+
+            # run auto-calibration
+            if (heartbeat_thread_function.iter_tracker % (10*HEARTBEAT_DATA_RATE_FACTOR)) == 0:
+                if RaceContext.race.race_status == RaceStatus.RACING:
+                    RaceContext.race.runSelfCalibrate()
 
             # emit environment data less often:
             if (heartbeat_thread_function.iter_tracker % (20*HEARTBEAT_DATA_RATE_FACTOR)) == 0:

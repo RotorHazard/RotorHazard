@@ -126,9 +126,7 @@
 			rhui.updateRangeValue($('#set_led_brightness'));
 		}
 
-		if ('{{ getConfig('TIMING', 'calibrationMode') }}' == '1') {
-			$('#set_calibrationMode').val(1);
-		}
+		$('#set_calibrationMode').val(parseInt({{ getConfig('TIMING', 'calibrationMode') }}));
 
 		if ('{{ getOption('pilotSort') }}' == 'callsign') {
 			$('#set_pilotSort').val('callsign');
@@ -2695,8 +2693,10 @@
 					<label for="set_calibrationMode">{{ __('Calibration Mode') }}</label>
 				</div>
 				<select id="set_calibrationMode" class="set-config" data-section="TIMING" data-key="calibrationMode">
-					<option value="0">{{ __('Manual') }}</option>
-					<option value="1">{{ __('Adaptive') }}</option>
+					<option value="1">{{ __('Adaptive Self-Calibrating') }}</option>
+					<option value="2">{{ __('Adaptive Only') }}</option>
+					<option value="0">{{ __('Full Manual') }}</option>
+					<option value="3">{{ __('Always Self-recalibrate') }}</option>
 				</select>
 			</li>
 			<li>

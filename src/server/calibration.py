@@ -202,6 +202,9 @@ class Calibration:
 
         for seat_index, node in enumerate(self._racecontext.interface.nodes):
             calibration = self.find_best_calibration_values(node, seat_index)
+            if calibration.get('recommend_recalibrate'):
+                if self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode') in [1, 3]:
+                    node.self_calibrating = True
 
             if node.enter_at_level is not calibration['enter_at_level']:
                 self.set_enter_at_level(seat_index, calibration['enter_at_level'], emit_levels=False)
@@ -231,7 +234,8 @@ class Calibration:
             logger.debug('Node {0} calibration: skipping disabled node'.format(node.index+1))
             return {
                 'enter_at_level': node.enter_at_level,
-                'exit_at_level': node.exit_at_level
+                'exit_at_level': node.exit_at_level,
+                'recommend_recalibrate': False
             }
 
         # test for same heat, same node
@@ -245,7 +249,8 @@ class Calibration:
                         logger.debug('Node {0} calibration: found same pilot+node in same heat'.format(node.index+1))
                         return {
                             'enter_at_level': pilotRace.enter_at,
-                            'exit_at_level': pilotRace.exit_at
+                            'exit_at_level': pilotRace.exit_at,
+                            'recommend_recalibrate': False
                         }
                 break
 
@@ -261,7 +266,8 @@ class Calibration:
                         logger.debug('Node {0} calibration: found same pilot+node in other heat with same class'.format(node.index+1))
                         return {
                             'enter_at_level': pilotRace.enter_at,
-                            'exit_at_level': pilotRace.exit_at
+                            'exit_at_level': pilotRace.exit_at,
+                            'recommend_recalibrate': False
                         }
                 break
 
@@ -274,7 +280,8 @@ class Calibration:
                 logger.debug('Node {0} calibration: found same pilot+node in other heat with other class'.format(node.index+1))
                 return {
                     'enter_at_level': pilotRace.enter_at,
-                    'exit_at_level': pilotRace.exit_at
+                    'exit_at_level': pilotRace.exit_at,
+                    'recommend_recalibrate': False
                 }
 
         # test for same node
@@ -282,14 +289,15 @@ class Calibration:
             if pilotRace.node_index == seat_index and \
                 pilotRace.frequency == node.frequency and \
                 pilotRace.id in lapPilotRaceIds:
-                logger.debug('Node {0} calibration: found same node in other heat'.format(node.index+1))
+                logger.debug('Node {0} calibration: found same node in other heat, recommending recalibration'.format(node.index+1))
                 return {
                     'enter_at_level': pilotRace.enter_at,
-                    'exit_at_level': pilotRace.exit_at
+                    'exit_at_level': pilotRace.exit_at,
+                    'recommend_recalibrate': True
                 }
 
         # fallback
-        logger.debug('Node {0} calibration: no calibration hints found, no change'.format(node.index+1))
+        logger.debug('Node {0} calibration: no calibration hints found, recommending recalibration'.format(node.index+1))
         context = {
             'seat_index': seat_index,
             'pilot': pilot,
@@ -303,10 +311,10 @@ class Calibration:
         })
         return {
             'enter_at_level': context['enter_at_level'],
-            'exit_at_level': context['exit_at_level']
+            'exit_at_level': context['exit_at_level'],
+            'recommend_recalibrate': True
         }
     
-
     def suggest_for_pilotrun(self, pilotrace_id):
         '''Suggested EnterAt/ExitAt for a saved pilot run: (suggestion, None) or (None, NoSuggestion reason).'''
         rhdata = self._racecontext.rhdata
@@ -432,7 +440,7 @@ class Calibration:
                 node_index + 1, node_levels[0], node_levels[1], pilotrace_id))
         return _adjust_result(undo['enter_at'], undo['exit_at'], 'replace', undo['laps'], previous_count), None
 
-    def auto_adjust_seat(self, seat_index):
+    def auto_adjust_seat(self, seat_index, self_calibrating=False):
         '''Applies the suggested EnterAt/ExitAt to a seat of the current race, saved to the profile. In a running race
            only the passes the seat has no lap for are added, and with none to add nothing is changed; in a stopped
            race the laps are replaced by the recalculated laps plus the manual and API laps. Returns (result, None)
@@ -448,6 +456,16 @@ class Calibration:
         undo = {'start_time': race.start_time_monotonic, 'enter_at': node.enter_at_level, 'exit_at': node.exit_at_level}
         enter_at, exit_at = suggestion.enter_at, suggestion.exit_at
         if race.race_status == RaceStatus.RACING:
+            if self_calibrating:
+                laps = _replacement_laps(suggestion.laps, current_laps)
+                if laps:
+                    laps = [lap for lap in laps if not lap.get('deleted')]
+                for lap in laps:
+                    logger.debug(lap)
+                self._set_levels(seat_index, enter_at, exit_at)
+                race.replace_laps({'seat': seat_index, 'laps': laps})
+                return True, None
+        elif race.race_status == RaceStatus.RACING:
             previous_count = _count_active(current_laps)
             undo['stamps'] = self._recover_laps(seat_index, suggestion.laps, node.history_times)
             if not undo['stamps']:
@@ -584,7 +602,7 @@ class Calibration:
             message_enter_at, message_exit_at)
         self._racecontext.rhui.emit_priority_message(message, False)
         logger.info(message)
-        if self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode'):
+        if self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode') in [1, 2]:
             self.auto_calibrate()
         gevent.spawn(self._build_result_caches, {
             'race_id': pilotrace.race_id,

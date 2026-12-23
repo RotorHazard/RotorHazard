@@ -66,6 +66,8 @@ class Node:
         self.min_scan_interval = 0
         self.scan_zoom = 0
 
+        self.self_calibrating = False
+
         self.io_request = None # request time of last I/O read
         self.io_response = None # response time of last I/O read
         

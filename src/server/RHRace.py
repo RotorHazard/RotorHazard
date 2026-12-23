@@ -330,6 +330,10 @@ class RHRace():
                 self._racecontext.rhui.emit_current_leaderboard() # Race page, blank leaderboard to the web client
                 self._racecontext.rhui.emit_race_status()
 
+                if self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode') in [3]:
+                    for node in self._racecontext.interface.nodes:
+                        node.self_calibrating = True
+
                 assigned_start_ok_flag = False
                 hide_stage_timer = False
                 stage_signal_leadtime = float(self._racecontext.serverconfig.get_item('GENERAL', 'SYNC_LEADTIME_SECS'))
@@ -539,6 +543,13 @@ class RHRace():
                 logger.info('Race started at {:.3f} ({:.0f}) time={}'.format(self.start_time_monotonic, self.start_time_epoch_ms, \
                                                                                      self.start_time_formatted))
 
+    def runSelfCalibrate(self):
+        for n_idx, node in enumerate(self._racecontext.interface.nodes):
+            if node.self_calibrating:
+                result, reason = self._racecontext.calibration.auto_adjust_seat(n_idx, self_calibrating=True)
+                if result:
+                    self._racecontext.rhui.emit_current_laps()
+
     @catchLogExceptionsWrapper
     def race_expire_thread(self, start_token):
         APP.app_context().push()
@@ -645,6 +656,10 @@ class RHRace():
 
             if self._racecontext.cluster and self._racecontext.cluster.hasSecondaries():
                 self._racecontext.cluster.doClusterRaceStop()
+
+            # Stop ongoing self-calibration
+            for node in self._racecontext.interface.nodes:
+                node.self_calibrating = False
 
         elif self.race_status == RaceStatus.STAGING:
             logger.info('Stopping race during staging')
@@ -2403,7 +2418,7 @@ class RHRace():
                         self._racecontext.rhui.emit_current_laps()
                         logger.info("Forcing race format from class setting: '{0}' ({1})".format(self.format.name, self.format.id))
 
-                adaptive = bool(self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode'))
+                adaptive = self._racecontext.serverconfig.get_item_int('TIMING', 'calibrationMode') in [1, 2]
                 if adaptive:
                     self._racecontext.calibration.auto_calibrate()
 
