@@ -3,6 +3,13 @@
 #scan_panel { max-width: 70em; margin-left: auto; margin-right: auto; }
 /* (height is from the window size, so that it does not change when a scrollbar is shown) */
 #scan_graph { display: block; width: 100%; height: max(220px, min(42vw, 29.4em, 60vh)); }
+/* (sideways and pinch gestures pan and zoom the graph, and vertical ones scroll the page) */
+#scan_graph.scan-history { touch-action: pan-y; cursor: grab; user-select: none; }
+#scan_graph.scan-history.scan-on-point { cursor: pointer; }
+#scan_graph.scan-history:active { cursor: grabbing; }
+#scan_scroll { position: relative; height: 14px; margin-top: 2px; border-radius: 7px; background: rgba(128, 128, 128, 0.25); touch-action: none; user-select: none; }
+#scan_scroll div { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; background: #888; }
+#scan_scroll div:hover, #scan_scroll div:active { background: #3673b9; }
 #scan_tooltip { position: fixed; z-index: 100; width: max-content; padding: 0.2em 0.5em; border: solid 1px #999; border-radius: 0.25rem; background: #222; color: #fff;
 	font-size: 0.85em; white-space: nowrap; pointer-events: none; }
 /* (the message and the peak use the same space, so that the page height does not change when either is shown) */
@@ -17,8 +24,11 @@
 #scan_node { width: auto; margin-left: 0.5rem; }
 .control-set #scan_select_port { margin-left: 1.5rem; }
 .control-set span { margin-left: 1.125rem; display: inline-block; vertical-align: middle; white-space: nowrap; }
-.control-set #scan_freq_select { margin-left: 0.25rem; }  /* (next to the band selector) */
+#scan_pause { display: inline-grid; justify-items: center; align-items: center; }
+.control-set #scan_pause span { grid-area: 1 / 1; margin: 0; }
+.control-set #scan_freq_select, .control-set #scan_history_select { margin-left: 0.25rem; }  /* (next to the selector before) */
 #scan_channel { width: auto; }
+#scan_history { width: 4em; min-height: 2em; vertical-align: middle; }
 #scan_freq { width: 4.5em; min-height: 2em; margin-left: 0.25rem; vertical-align: middle; }
 #scan_values { margin-top: 1em; }
 #scan_values table { display: inline-table; vertical-align: top; width: 11.5em; min-width: 0; margin: 0 1em 1em 0; }

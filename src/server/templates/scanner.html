@@ -27,7 +27,8 @@
 			no_port: {{ __('The local port needs to be reconnected')|tojson }},
 			connecting: {{ __('Connecting...')|tojson }},
 			no_range: {{ __('This frequency can not be used with the module')|tojson }},
-			enter: {{ __('Enter')|tojson }}
+			enter: {{ __('Enter')|tojson }},
+			ago: {{ __('s ago')|tojson }}
 		}, {{ local_freqs|tojson }});
 	});
 </script>
@@ -45,6 +46,7 @@
 		</p>
 		<p id="scan_using" style="display:none"></p>
 		<canvas id="scan_graph"></canvas>
+		<div id="scan_scroll" role="scrollbar" aria-controls="scan_graph" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-label="{{ __('Scroll history') }}" tabindex="0" style="display:none"><div></div></div>
 		<div id="scan_status">
 			<div>
 				<span id="scan_message" style="display:none"></span>
@@ -76,7 +78,12 @@
 					<option value="line">{{ __('Line') }}</option>
 					<option value="bar">{{ __('Bar') }}</option>
 					<option value="both">{{ __('Line+Bar') }}</option>
+					<option value="history">{{ __('History') }}</option>
 				</select>
+			</span>
+			<span id="scan_history_select" style="display:none">
+				<label for="scan_history" class="screen-reader-text">{{ __('Seconds shown') }}</label>
+				<input type="number" id="scan_history" min="5" max="600" autocomplete="off"> s
 			</span>
 			<span>
 				<label for="scan_audio">{{ __('Audio') }}:</label>

@@ -1223,7 +1223,7 @@ var rotorhazard = {
 	display_late_laps_cur: false, //shows "late" laps on Current Race page
 	band_scan_bands: 'R',  // band(s) shown on Band Scanner page: 'R', 'L' or 'LR', or 'freq' for a single frequency
 	band_scan_freq: '',  // single frequency for Band Scanner page, with its channel name (if not entered as a number): 'R1:5658' or ':5700'
-	band_scan_graph: 'line',  // type of graph on Band Scanner page: 'line', 'bar' or 'both'
+	band_scan_graph: 'line',  // type of graph on Band Scanner page: 'line', 'bar', 'both' or 'history'
 	band_scan_audio: 'none',  // when to play the tone on Band Scanner page: 'none', 'peak' or 'all'
 	band_scan_sample_mode: 'scanner',  // sample mode on Band Scanner page with a local port: 'scanner' or 'race'
 	band_scan_port: '',  // local serial port used by Band Scanner page (empty to use the server's nodes)

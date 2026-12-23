@@ -11,11 +11,11 @@ The recommended way to scan is with an [ESP32-C5 module](ESP32-C5%20Nodes.md), w
 Scanning is only done while the page is open in a browser. If the hardware is being used by a race, scanning stops while the race is in progress.
 
 * "Band" sets which band the graph covers (R, L or both), or "Freq" to show a single frequency
-* "Graph type" sets whether the graph has a line through the data points, bars, or both
+* "Graph type" sets whether the graph has a line through the data points, bars, or both; "History" shows the levels over time, with a line for each channel that has had a signal. The number next to it sets how many seconds are shown. The history graph can be panned and zoomed with the mouse, touch gestures or the scroll bar below it (up to the last 10 minutes)
 * "Audio" plays a tone whose pitch goes up with the highest level on the graph: "Peak" plays it only while a peak is detected, and "All" plays it all the time. It can be useful as a "lost quad" finder
 * "Sample mode" (not shown for RX5808 nodes) sets how an ESP32-C5 module is used: "Scanner" is the fastest, and "Race" shows the filtered values that the module provides to the timer during a race (and scans more slowly)
 * "Scan using" (shown when more than one node can be used) selects the node to scan with
-* "Pause" stops the scanning, and the graph then does not change until "Resume" is clicked on; click on/touch a bar or data point while paused to show its frequency and level, or hover the mouse over it to show them in a tooltip
+* "Pause" stops the scanning, and the graph then does not change until "Resume" is clicked on; click on/touch a bar or data point while paused to show its frequency and level, or hover the mouse over it to show them in a tooltip. For the history graph, "Pause" holds what is shown (while the scanning goes on), and "Resume" goes back to the live view
 * "Values" lists the levels for the channels
 * "Select Port" selects a node module plugged into the computer running the browser (or select "Server" to read from the nodes used by the server)
 * The "i" button (on the top right) shows information about the band scanner, including its build number; on the stand-alone page it also has a selection for light or dark mode ("Automatic" uses the setting of the browser)

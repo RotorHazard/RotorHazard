@@ -1,2 +1,2 @@
 // Band scanner build number; incremented by running 'python scan_frequencies.py' in src/server after changes
-const BAND_SCAN_BUILD = 79;  // files: c30e4d5227605698
+const BAND_SCAN_BUILD = 112;  // files: 2ddaf2ff709be06b

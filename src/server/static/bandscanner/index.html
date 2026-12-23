@@ -197,6 +197,7 @@
 			</p>
 			<p id="scan_using" style="display:none"></p>
 			<canvas id="scan_graph"></canvas>
+			<div id="scan_scroll" role="scrollbar" aria-controls="scan_graph" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-label="Scroll history" tabindex="0" style="display:none"><div></div></div>
 			<div id="scan_status">
 				<div>
 					<span id="scan_message" style="display:none"></span>
@@ -228,7 +229,12 @@
 						<option value="line">Line</option>
 						<option value="bar">Bar</option>
 						<option value="both">Line+Bar</option>
+						<option value="history">History</option>
 					</select>
+				</span>
+				<span id="scan_history_select" style="display:none">
+					<label for="scan_history" class="screen-reader-text">Seconds shown</label>
+					<input type="number" id="scan_history" min="5" max="600" autocomplete="off"> s
 				</span>
 				<span>
 					<label for="scan_audio">Audio:</label>
