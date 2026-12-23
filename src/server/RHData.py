@@ -26,7 +26,7 @@ import frequencies
 from time import monotonic
 from eventmanager import Evt
 from filtermanager import Flt
-from RHRace import RaceStatus, WinStatus, WinCondition, RacingMode, StagingTones, Crossing
+from RHRace import RaceStatus, WinStatus, WinCondition, RacingMode, StagingTones, crossings_from_laps
 from Database import ProgramMethod, HeatAdvanceType, RoundType, HeatStatus
 
 from FlaskAppObj import APP
@@ -3964,21 +3964,7 @@ class RHData():
                 last_race.results = self.get_results_savedRaceMeta(pilotrace.race_id)
 
                 last_race.clear_lap_results()
-                lap_objs = []
-                lap_number = 0
-                for lap in new_racedata['laps']:
-                    lap_data = Crossing()
-                    lap_data.lap_number = lap_number
-                    lap_data.lap_time_stamp = lap['lap_time_stamp']
-                    lap_data.lap_time = lap['lap_time']
-                    lap_data.lap_time_formatted = lap['lap_time_formatted']
-                    lap_data.source = lap['source']
-                    lap_data.deleted = lap['deleted']
-                    if not lap_data.deleted:
-                        lap_number += 1
-                    lap_objs.append(lap_data)
-
-                last_race.node_laps[pilotrace.node_index] = lap_objs
+                last_race.node_laps[pilotrace.node_index] = crossings_from_laps(new_racedata['laps'])
                 last_race.clear_team_results()
 
                 race = self._racecontext.race

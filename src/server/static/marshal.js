@@ -842,7 +842,7 @@ class RHMarshal {
 
 				if (lap.lap_time_stamp < self.min_first_crossing_ms) {
 					lap.deleted = true;
-				} else if (lap.peak_rssi < self.race.enter_at) {
+				} else if (typeof lap.peak_rssi === 'number' && lap.peak_rssi < self.race.enter_at) {  // (kept if no peak recorded)
 					lap.deleted = true;
 				} else if (self.min_lap_behavior && lap.lap_time_stamp < last_lap_time_stamp + self.min_lap_ms) {  // short lap
 					lap.deleted = true;

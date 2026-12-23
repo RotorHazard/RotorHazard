@@ -1336,6 +1336,46 @@ class ServerTest(unittest.TestCase):
 
         race.discard_laps()
 
+    def test_replace_laps_keeps_peaks(self):
+        self.auto_adjust_heat()
+        race, node = self.start_race_with_lap()
+        server.RHAPI.race.stop()
+        def peaks():
+            return [lap.peak_rssi for lap in race.node_laps[0]]
+
+        # laps committed from the Run page popup (a manual lap has no peak)
+        laps = [{'lap_time_stamp': 5000, 'lap_time': 5000, 'source': LapSource.REALTIME, 'deleted': False, 'peak_rssi': 141},
+                {'lap_time_stamp': 9000, 'lap_time': 0, 'source': LapSource.REALTIME, 'deleted': True, 'peak_rssi': 88},
+                {'lap_time_stamp': 20000, 'lap_time': 15000, 'source': LapSource.MANUAL, 'deleted': False}]
+        self.client.emit('replace_current_laps', {'seat': 0, 'laps': laps, 'enter_at': 120, 'exit_at': 115})
+        self.assertEqual(peaks(), [141, 88, None])
+        self.assertEqual([lap.lap_number for lap in race.node_laps[0]], [0, 1, 1])
+        self.assertTrue(all(lap.lap_time_formatted for lap in race.node_laps[0]))
+
+        # Auto Adjust and undo
+        node.history_values, node.history_times = three_pass_trace(race.start_time_monotonic)
+        self.assertIsNotNone(server.RHAPI.race.seat_auto_adjust(0))
+        self.assertEqual([lap.peak_rssi for lap in race.node_laps[0] if lap.source == LapSource.RECALC], [110, 110, 110])
+        self.assertTrue(server.RHAPI.race.seat_auto_adjust_undo(0))
+        self.assertEqual(peaks(), [141, 88, None])
+
+        # RHAPI
+        server.RHAPI.race.laps_replace(0, [{'lap_time_stamp': 5000, 'lap_time': 5000, 'peak_rssi': 99},
+                                           {'lap_time_stamp': 20000, 'lap_time': 15000}])
+        self.assertEqual(peaks(), [99, None])
+
+        # saved race, and the copy of the last race after its laps are changed
+        server.RHAPI.race.save()
+        saved_race = server.RHAPI.db.races[-1]
+        run = next(run for run in server.RHAPI.db.pilotruns_by_race(saved_race.id) if run.node_index == 0)
+        self.assertEqual([lap.peak_rssi for lap in server.RHAPI.db.laps_by_pilotrun(run.id)], [99, None])
+        server.RaceContext.rhdata.resave_pilotrun(run.id, laps=laps)
+        self.assertEqual([lap.peak_rssi for lap in server.RHAPI.db.laps_by_pilotrun(run.id)], [141, 88, None])
+        self.assertEqual([lap.peak_rssi for lap in server.RaceContext.last_race.node_laps[0]], [141, 88, None])
+
+        gevent.sleep(1)  # let the result cache rebuilds finish
+        server.RHAPI.db.races_clear()  # a saved race would block the heat/pilot delete tests
+
     def test_seat_auto_adjust_not_racing(self):
         self.auto_adjust_heat()
         server.RaceContext.race.discard_laps()

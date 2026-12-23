@@ -1319,6 +1319,7 @@ class RaceAPI():
                 'lap_time': lap['lap_time'],
                 'source': lap.get('source', LapSource.API),
                 'deleted': lap.get('deleted', False),
+                'peak_rssi': lap.get('peak_rssi'),
             } for lap in laps],
         })
 

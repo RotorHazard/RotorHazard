@@ -370,8 +370,9 @@ class SocketNodeTest(unittest.TestCase):
         sleep = time.sleep  # (not patched by gevent in this test)
         calls = []
         def slow_close(ser):
-            sleep(0.3)
-            ser.is_open = False
+            if ser.is_open:
+                sleep(0.3)
+                ser.is_open = False
         def count_open(ser):
             calls.append(ser.baudrate)
             ser.is_open = True

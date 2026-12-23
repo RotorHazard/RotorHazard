@@ -43,6 +43,30 @@ class Crossing(dict):
     def asdict(self):
         return dataclasses.asdict(self)
 
+def crossings_from_laps(laps, time_format=None):
+    '''Returns Crossing objects for a list of lap dicts (such as recalculated laps), numbering the laps that are not deleted;
+       numeric lap times are formatted if 'time_format' is given, otherwise 'lap_time_formatted' is used'''
+    lap_objs = []
+    lap_number = 0
+    for lap in laps:
+        lap_data = Crossing()
+        lap_data.lap_number = lap_number
+        lap_data.lap_time_stamp = lap['lap_time_stamp']
+        lap_data.lap_time = lap['lap_time']
+        if time_format is None:
+            lap_data.lap_time_formatted = lap['lap_time_formatted']
+        elif isinstance(lap['lap_time'], (int, float)):
+            lap_data.lap_time_formatted = RHUtils.format_time_to_str(lap['lap_time'], time_format)
+        else:
+            lap_data.lap_time_formatted = lap['lap_time']
+        lap_data.source = lap['source']
+        lap_data.deleted = lap['deleted']
+        lap_data.peak_rssi = lap.get('peak_rssi')
+        if not lap_data.deleted:
+            lap_number += 1
+        lap_objs.append(lap_data)
+    return lap_objs
+
 class RHRace():
     '''Class to hold race management variables.'''
     def __init__(self, racecontext):
@@ -1368,27 +1392,7 @@ class RHRace():
 
     def replace_laps(self, data):
         node = data['seat']
-        laps = data['laps']
-
-        lap_objs = []
-        lap_number = 0
-        for lap in laps:
-            tmp_lap_time_formatted = lap['lap_time']
-            if isinstance(lap['lap_time'], float) or isinstance(lap['lap_time'], int):
-                tmp_lap_time_formatted = RHUtils.format_time_to_str(lap['lap_time'],
-                                                                    self._racecontext.serverconfig.get_item('UI',
-                                                                                                      'timeFormat'))
-            lap_data = Crossing()
-            lap_data.lap_number = lap_number
-            lap_data.lap_time_stamp = lap['lap_time_stamp']
-            lap_data.lap_time = lap['lap_time']
-            lap_data.lap_time_formatted = tmp_lap_time_formatted
-            lap_data.source = lap['source']
-            lap_data.deleted = lap['deleted']
-            if not lap_data.deleted:
-                lap_number += 1
-            lap_objs.append(lap_data)
-
+        lap_objs = crossings_from_laps(data['laps'], self._racecontext.serverconfig.get_item('UI', 'timeFormat'))
         self.node_laps[node] = lap_objs
 
         with self._racecontext.rhdata.get_db_session_handle():
