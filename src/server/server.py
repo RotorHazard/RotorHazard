@@ -3182,15 +3182,15 @@ def emit_laps_auto_adjusted(action, data, pilotrun_fn, seat_fn):
                 pilot_id = (RaceContext.race.node_pilots or {}).get(node_index)
     emit('laps_auto_adjusted', {
         'action': action,
-        'mode': result['mode'] if result else None,
+        'mode': result.mode if result else None,
         'pilotrace_id': pilotrace_id,
         'node_index': node_index,
         'pilot_id': pilot_id,
-        'enter_at': result['enter_at'] if result else None,
-        'exit_at': result['exit_at'] if result else None,
-        'lap_count': result['lap_count'] if result else None,
-        'laps_added': result['laps_added'] if result else None,
-        'recovered_laps': result.get('recovered_laps', []) if result else [],
+        'enter_at': result.enter_at if result else None,
+        'exit_at': result.exit_at if result else None,
+        'lap_count': result.lap_count if result else None,
+        'laps_added': result.laps_added if result else None,
+        'recovered_laps': result.recovered_laps if result else [],
         'reason': reason,
     })
 
@@ -3890,9 +3890,9 @@ def on_suggest_calibration(data):
     emit('calibration_suggestion', {
         'pilotrace_id': pilotrace_id,
         'node': node,
-        'enter_at': result['enter_at'] if result else None,
-        'exit_at': result['exit_at'] if result else None,
-        'lap_count': result['lap_count'] if result else None,
+        'enter_at': result.enter_at if result else None,
+        'exit_at': result.exit_at if result else None,
+        'lap_count': result.lap_count if result else None,
         'reason': reason,
     })
 

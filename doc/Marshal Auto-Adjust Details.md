@@ -1,6 +1,6 @@
 # RotorHazard Auto-Adjust Calibration
 
-This is a technical description of the automatic calibration behind the _Auto Adjust_ button on the Marshal page: how EnterAt/ExitAt levels are suggested from a run's RSSI trace (steps 1–10), how Auto Adjust applies and undoes a suggestion, and the separate adaptive calibration. The constants named below are the entries in the `AUTO_CAL` table at the top of `src/server/calibration.py`.
+This is a technical description of the automatic calibration behind the _Auto Adjust_ button on the Marshal page: how EnterAt/ExitAt levels are suggested from a run's RSSI trace (steps 1–10), how Auto Adjust applies and undoes a suggestion, and the separate adaptive calibration. The constants named below are the entries in the `AUTO_CAL` table at the top of `src/server/calibration_analysis.py`.
 
 ## What it does
 

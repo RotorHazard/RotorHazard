@@ -907,11 +907,12 @@ class DatabaseAPI():
         result = self._racecontext.calibration.suggest_for_pilotrun(pilotrace_id)[0]
         if not result:
             return None
-        return {'enter_at': result['enter_at'], 'exit_at': result['exit_at'], 'lap_count': result['lap_count']}
+        return {'enter_at': result.enter_at, 'exit_at': result.exit_at, 'lap_count': result.lap_count}
 
     @callWithDatabaseWrapper
     def pilotrun_auto_adjust(self, pilotrace_id):
-        return self._racecontext.calibration.auto_adjust_pilotrun(pilotrace_id)[0]
+        result = self._racecontext.calibration.auto_adjust_pilotrun(pilotrace_id)[0]
+        return dataclasses.asdict(result) if result else None
 
     @callWithDatabaseWrapper
     def pilotrun_auto_adjust_undo(self, pilotrace_id):
@@ -1331,11 +1332,12 @@ class RaceAPI():
         result = self._racecontext.calibration.suggest_for_seat(seat_index)[0]
         if not result:
             return None
-        return {'enter_at': result['enter_at'], 'exit_at': result['exit_at'], 'lap_count': result['lap_count']}
+        return {'enter_at': result.enter_at, 'exit_at': result.exit_at, 'lap_count': result.lap_count}
 
     @callWithDatabaseWrapper
     def seat_auto_adjust(self, seat_index):
-        return self._racecontext.calibration.auto_adjust_seat(seat_index)[0]
+        result = self._racecontext.calibration.auto_adjust_seat(seat_index)[0]
+        return dataclasses.asdict(result) if result else None
 
     @callWithDatabaseWrapper
     def seat_auto_adjust_undo(self, seat_index):
