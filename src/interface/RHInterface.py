@@ -74,6 +74,10 @@ def is_esp32_fw_node(node):
 
 UPDATE_SLEEP = float(os.environ.get('RH_UPDATE_INTERVAL', '0.1')) # Main update loop delay
 MAX_RETRY_COUNT = 4 # Limit of I/O retries
+SCAN_TUNE_SECS = 0.060  # time for a node to send a new frequency to its RX5808 (25 ms) and for it to settle (35 ms)
+SCAN_FILTER_SAMPLES = 140  # readings until the node's median filter (255 samples) follows a new frequency, plus margin
+SCAN_MIN_LOOP_SECS = 0.001  # limits for the node loop time used for the above
+SCAN_MAX_LOOP_SECS = 0.002  # limit for the node loop time used for the above
 MAX_FREQUENCY_RETRY_COUNT = 4 # Limit of retries for frequency setting
 MIN_RSSI_VALUE = 1               # reject RSSI readings below this value
 
@@ -225,7 +229,8 @@ class RHInterface(BaseHardwareInterface):
         '''Returns the node data to display; a node on a port reported as lost has zero RSSI and is not crossing'''
         json = BaseHardwareInterface.get_heartbeat_json(self)
         for i, node in enumerate(self.nodes):
-            if i < len(json['current_rssi']) and getattr(getattr(node, 'serial', None), 'port', None) in self.lost_ports:
+            if i < len(json['current_rssi']) and (node.scan_hold or \
+                    getattr(getattr(node, 'serial', None), 'port', None) in self.lost_ports):
                 json['current_rssi'][i] = 0
                 json['crossing_flag'][i] = False
         return json
@@ -306,6 +311,8 @@ class RHInterface(BaseHardwareInterface):
                 entry['nodes'].append(node.index + 1)
                 if getattr(serial_obj, 'rh_reopen_pending', False):  # port lost and not yet reopened
                     entry['responding'] = False
+                elif node.scan_hold:  # in use by band scanner
+                    entry['responding'] = True
                 elif node.frequency and self.update_thread is not None:  # node is polled by update loop
                     last_ok = getattr(node, 'last_read_ok_time', None)
                     node_ok = last_ok is not None and now - last_ok < max_age_secs
@@ -386,6 +393,8 @@ class RHInterface(BaseHardwareInterface):
         startThreshLowerNode = None
         for node in list(self.nodes):  # (copy, as serial ports may be added or removed during the loop)
             if node not in self.nodes:  # node removed with its serial port during this loop
+                continue
+            if node.scan_hold:  # in use by band scanner
                 continue
             if getattr(getattr(node, 'serial', None), 'rh_reopen_pending', False) and \
                     not getattr(node, 'history_gap_flag', False):  # serial port just lost
@@ -706,11 +715,58 @@ class RHInterface(BaseHardwareInterface):
         '''Returns True if the node's serial port was lost and is waiting to be reopened'''
         return getattr(getattr(node, 'serial', None), 'rh_reopen_pending', False)
 
+    def _settings_deferred(self, node):
+        '''Returns True if settings are to be kept and sent later: when the node's serial port is reopened,
+           or when the band scanner is done with the node'''
+        return node.scan_hold or self._port_lost(node)
+
+    def scan_supported(self, node):
+        return node.api_level >= 18
+
+    def scan_tune(self, node, frequency):
+        node.write_block(self, WRITE_FREQUENCY, pack_16(frequency))
+
+    def scan_read_frequency(self, node):
+        return self.get_value_16(node, READ_FREQUENCY)
+
+    def scan_dwell_secs(self, node):
+        loop_secs = min(max((node.loop_time or 0) / 1000000.0, SCAN_MIN_LOOP_SECS), SCAN_MAX_LOOP_SECS)
+        return SCAN_TUNE_SECS + SCAN_FILTER_SAMPLES * loop_secs
+
+    def scan_read_rssi(self, node):
+        if node.api_level >= 32:
+            data = node.read_block(self, READ_LAP_PASS_STATS, 8)
+        else:
+            data = node.read_block(self, READ_LAP_STATS, 16 if node.api_level >= 21 else 19)
+        if not data:
+            return None
+        node.loop_time = unpack_16(data[6:])
+        rssi_val = unpack_8(data[3:])
+        return rssi_val if node.is_valid_rssi(rssi_val) else None
+
+    def scan_end(self, node):
+        node.scan_hold = False
+        node.node_lap_id = -1  # sync to the node's lap count instead of recording a pass seen while scanning
+        if node not in self.nodes or self._port_lost(node):  # (settings are restored when the port is reopened)
+            return
+        node_index = self.nodes.index(node)
+        frequency = node.frequency
+        for _ in range(MAX_FREQUENCY_RETRY_COUNT):
+            self.set_frequency(node_index, frequency)
+            if node.frequency == frequency:
+                break
+            node.frequency = frequency  # (is changed to that read from the node if not confirmed)
+        else:
+            logger.warning("Unable to restore frequency {} on node {} after band scan".format(frequency, node_index + 1))
+        self.set_enter_at_level(node_index, node.enter_at_level)
+        self.set_exit_at_level(node_index, node.exit_at_level)
+        node.node_lap_id = -1  # (also for a pass seen while the settings were being restored)
+
     def set_frequency(self, node_index, frequency, *_args):
         node = self.nodes[node_index]
         node.debug_pass_count = 0  # reset debug pass count on frequency change
 
-        if self._port_lost(node):  # value is sent to the node when its serial port is reopened
+        if self._settings_deferred(node):
             node.frequency = frequency
             return True
 
@@ -761,7 +817,7 @@ class RHInterface(BaseHardwareInterface):
     def set_enter_at_level(self, node_index, level):
         node = self.nodes[node_index]
         if node.api_valid_flag and node.is_valid_rssi(level):
-            if self._port_lost(node):  # value is sent to the node when its serial port is reopened
+            if self._settings_deferred(node):
                 node.enter_at_level = level
             elif self.transmit_enter_at_level(node, level):
                 node.enter_at_level = level
@@ -775,7 +831,7 @@ class RHInterface(BaseHardwareInterface):
     def set_exit_at_level(self, node_index, level):
         node = self.nodes[node_index]
         if node.api_valid_flag and node.is_valid_rssi(level):
-            if self._port_lost(node):  # value is sent to the node when its serial port is reopened
+            if self._settings_deferred(node):
                 node.exit_at_level = level
             elif self.transmit_exit_at_level(node, level):
                 node.exit_at_level = level

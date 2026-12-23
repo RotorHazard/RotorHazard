@@ -271,6 +271,10 @@ class RHRace():
                             self._racecontext.rhui.emit_current_laps()
                             logger.info("Forcing race format from class setting: '{0}' ({1})".format(self.format.name, self.format.id))
 
+                # end any band scan using hardware needed for the race
+                if self._racecontext.band_scanner:
+                    self._racecontext.band_scanner.prepare_race()
+
                 # Ensure hardware/interface is up to date
                 self._racecontext.interface.set_all_frequencies(json.loads(self.profile.frequencies))
                 self._racecontext.calibration.hardware_set_all_enter_ats([node.enter_at_level for node in self._racecontext.interface.nodes])

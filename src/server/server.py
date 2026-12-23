@@ -67,7 +67,7 @@ import urllib3
 
 from flask import Flask, send_from_directory, request, make_response, Response, templating, redirect, abort, copy_current_request_context
 from flask.blueprints import Blueprint
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 
 PROGRAM_DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -186,6 +186,7 @@ import RHUI
 import AdminAuth
 import calibration
 import heat_automation
+import scanner
 import RHAPI
 import frequencies
 from ClusterNodeSet import SecondaryNode, ClusterNodeSet, restore_secondary_passwords, mask_secondary_passwords
@@ -380,6 +381,7 @@ RaceContext.rhui = RHUI.RHUI(APP, SOCKET_IO, RaceContext, Events) # User Interfa
 RaceContext.rhui.__ = RaceContext.language.__ # Pass translation shortcut
 RaceContext.calibration = calibration.Calibration(RaceContext)
 RaceContext.heatautomator = heat_automation.HeatAutomator(RaceContext)
+RaceContext.band_scanner = scanner.BandScanner(RaceContext, SOCKET_IO)
 
 # Wrapper to be used as a decorator on callback functions that do database calls,
 #  so their exception details are sent to the log file (instead of 'stderr')
@@ -727,10 +729,8 @@ def render_stream_heat(heat_id):
 @APP.route('/scanner')
 @requires_auth
 def render_scanner():
-    '''Route to scanner page.'''
-
-    return render_template('scanner.html',
-        num_nodes=RaceContext.race.num_nodes)
+    '''Route to band scanner page.'''
+    return render_template('scanner.html', local_freqs=scanner.local_scan_frequencies())
 
 @APP.route('/imdtabler')
 def render_imdtabler():
@@ -888,10 +888,12 @@ def start_background_threads(forceFlag=False):
             HEARTBEAT_THREAD = gevent.spawn(heartbeat_thread_function)
             logger.debug('Heartbeat thread started')
         start_shutdown_button_thread()
+        RaceContext.band_scanner.start()
 
 def stop_background_threads():
     try:
         stop_shutdown_button_thread()
+        RaceContext.band_scanner.stop()
         if RaceContext.cluster:
             RaceContext.cluster.shutdown()  # shut down secondary-timer management threads in this server
         RaceContext.led_manager.clear()  # stop any LED effect in progress
@@ -935,6 +937,7 @@ def connect_handler(auth):
 def disconnect_handler(*args):
     '''Emit disconnect event.'''
     logger.debug('Client disconnected')
+    RaceContext.band_scanner.close_viewer(request.sid)
     release_audio_claim(request.remote_addr, request.sid, True)
 
 # Cluster events
@@ -1394,6 +1397,45 @@ def on_set_scan(data):
         HEARTBEAT_DATA_RATE_FACTOR = 5
         gevent.sleep(0.100)  # pause/spawn to get clear of heartbeat actions for scanner
         gevent.spawn(restore_node_frequency, node_index)
+
+@SOCKET_IO.on('band_scan_open')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_band_scan_open(data=None):
+    '''Starts band scanning for the (Band Scanner) page that sent this, until the page is closed; returns (via ack
+       callback) the scanner status'''
+    join_room(scanner.SOCKET_ROOM)
+    RaceContext.band_scanner.open_viewer(request.sid, bool(data and data.get('paused')),
+                                           (data and data.get('bands')) or scanner.VIEW_BANDS, data and data.get('freq'))
+    return RaceContext.band_scanner.get_status()
+
+@SOCKET_IO.on('band_scan_pause')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_band_scan_pause(data):
+    '''Pauses or resumes band scanning for a page'''
+    RaceContext.band_scanner.set_paused(request.sid, bool(data.get('paused')))
+
+@SOCKET_IO.on('band_scan_bands')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_band_scan_bands(data):
+    '''Sets the band(s) shown on a page: 'L', 'R' or 'LR', or 'freq' for only the frequency given as 'freq' '''
+    RaceContext.band_scanner.set_bands(request.sid, data.get('bands'), data.get('freq'))
+
+@SOCKET_IO.on('band_scan_sample_mode')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_band_scan_sample_mode(data):
+    '''Sets the sample mode for band scanning: 'scanner' or 'race' '''
+    RaceContext.band_scanner.set_sample_mode(data.get('mode'))
+
+@SOCKET_IO.on('band_scan_node')
+@requires_socketio_auth
+@catchLogExceptionsWrapper
+def on_band_scan_node(data):
+    '''Selects the node used for band scanning'''
+    RaceContext.band_scanner.select_node(data.get('node'))
 
 @SOCKET_IO.on('expand_heat')
 @catchLogExcWithDBWrapper

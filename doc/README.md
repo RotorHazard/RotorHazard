@@ -11,6 +11,7 @@
 * [Software Setup Instructions](Software%20Setup.md)
 * [ESP32-C5 Nodes](ESP32-C5%20Nodes.md)
 * [Marshal Auto-Adjust Calibration](Marshal%20Auto-Adjust%20Details.md)
+* [Band Scanner](Band%20Scanner.md)
 * [Raspberry Pi Reference](Raspberry%20Pi%20Reference.md)
 * [Windows Run Script](Windows%20Run%20Script.md)
 

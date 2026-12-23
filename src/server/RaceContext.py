@@ -18,6 +18,7 @@ class RaceContext():
         self.sensors = None
         self.cluster = None
         self.calibration = None
+        self.band_scanner = None
 
         self.race = None
         self.last_race = None
