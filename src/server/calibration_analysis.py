@@ -344,8 +344,9 @@ def suggest_calibration(values, times, start_time, unlimited_time, race_time_sec
        count, holeshot included, or 0 for no limit.'''
     if len(values) != len(times):
         return None, NoSuggestion.NO_HISTORY
-    # only the readings from the race start to the end of the race time count
+    # only the readings from the race start to the end of the race time count toward the levels
     race_end = start_time + race_time_sec if not unlimited_time and race_time_sec else math.inf
+    all_values, all_times = values, times
     kept = [(value, time) for value, time in zip(values, times) if start_time <= time <= race_end]
     values = [value for value, _ in kept]
     times = [time for _, time in kept]
@@ -403,6 +404,13 @@ def suggest_calibration(values, times, start_time, unlimited_time, race_time_sec
     if found:
         found = _cut_bad_crossings(found, values, times, start_time, unlimited_time, race_time_sec, min_lap_ms,
                                    min_lap_behavior, min_first_crossing_ms, lap_limit)
+        if all_times[-1] > race_end:
+            # the laps after the race time: the first is the final lap, and any others are marked late
+            after = [lap for lap in compute_laps(all_values, all_times, start_time, found.enter_at, found.exit_at,
+                                                 unlimited_time, race_time_sec, min_lap_ms, min_lap_behavior,
+                                                 min_first_crossing_ms) if lap['crossingEnd'] > race_end]
+            found.laps = [lap for lap in found.laps if not lap.get('open')] + after
+            found.lap_count = len([lap for lap in found.laps if not lap['deleted']])
     return found, reason
 
 def _cut_bad_crossings(found, values, times, start_time, unlimited_time, race_time_sec, min_lap_ms,

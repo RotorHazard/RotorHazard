@@ -1377,6 +1377,33 @@ class ServerTest(unittest.TestCase):
         gevent.sleep(1)  # let the result cache rebuilds finish
         server.RHAPI.db.races_clear()  # a saved race would block the heat/pilot delete tests
 
+    def test_auto_adjust_keeps_final_lap(self):
+        self._restore_race_after()
+        values, times = three_pass_trace(1000.0)
+        def suggest(race_time_sec):
+            suggestion, _ = calibration.suggest_calibration(values, times, 1000.0, False, race_time_sec, 10000, 0, 0)
+            return [(round(lap['lap_time_stamp'] / 1000), lap['deleted']) for lap in suggestion.laps], suggestion.lap_count
+        # the first pass after the race time is the final lap, also when the race time ends during it
+        for race_time_sec in (60, 64.5, 65.5):
+            self.assertEqual(suggest(race_time_sec), ([(5, False), (35, False), (65, False)], 3))
+
+        # race with the last pass after its 60 s race time
+        self.auto_adjust_heat()
+        server.RHAPI.race.raceformat = server.RHAPI.db.raceformat_add(name='60 seconds', unlimited_time=0, race_time_sec=60).id
+        race, _ = self.start_race_with_lap()
+        race.node_laps[0] = []
+        server.RHAPI.race.stop()
+        self.assertEqual(server.RHAPI.race.seat_auto_adjust(0)['lap_count'], 3)
+        self.assertEqual([round(lap.lap_time_stamp / 1000) for lap in race.node_laps[0]], [5, 35, 65])
+
+        # the same race saved
+        server.RHAPI.race.save()
+        saved_race = server.RHAPI.db.races[-1]
+        run = next(run for run in server.RHAPI.db.pilotruns_by_race(saved_race.id) if run.node_index == 0)
+        self.assertEqual(server.RHAPI.db.pilotrun_auto_adjust(run.id)['lap_count'], 3)
+        gevent.sleep(1)  # let the result cache rebuilds finish
+        server.RHAPI.db.races_clear()  # a saved race would block the heat/pilot delete tests
+
     def test_seat_auto_adjust_not_racing(self):
         self.auto_adjust_heat()
         server.RaceContext.race.discard_laps()

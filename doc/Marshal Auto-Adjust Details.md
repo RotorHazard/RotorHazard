@@ -39,7 +39,7 @@ Applying a suggestion (see "Applying a suggestion") adds three more:
 
 ## 2. Race window
 
-Only readings from the race start to the end of the race time are used. For unlimited races, readings run to the end of the recording. Everything before the start, and anything after the race time ends, is discarded before any analysis.
+Only readings from the race start to the end of the race time are used. For unlimited races, readings run to the end of the recording. Everything before the start, and anything after the race time ends, is discarded before any analysis. The laps after the race time are added once EnterAt/ExitAt are chosen.
 
 ## 3. How each trial's laps are cleaned up (`laps_for`)
 
