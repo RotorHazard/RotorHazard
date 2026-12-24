@@ -14,6 +14,7 @@ _ESP32-C5-Zero connected to a Liva Q1D MiniPC_
 
 * [Seeed Studio XIAO ESP32-C5](https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C5-p-6609.html) (with external antenna attached)
 * [Waveshare ESP32-C5-Zero](https://docs.waveshare.com/ESP32-C5-Zero)
+* [Waveshare ESP32-C5-MINI-KIT](https://docs.waveshare.com/ESP32-C5-MINI-KIT)
 
 ## Connection Options
 
