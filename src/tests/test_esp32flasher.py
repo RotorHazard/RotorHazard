@@ -99,7 +99,7 @@ class Esp32FlasherTest(unittest.TestCase):
     def test_esp32_proctype(self):
         for proctype in ('Widscan58 c5', 'c5zero', 'xiaoc5', 'c5mkaio'):
             self.assertTrue(esp32flasher.is_esp32_proctype(proctype))
-        for proctype in ('STM32F1', 'c5', 'C5ZERO', '', None):
+        for proctype in ('STM32F1', 'c5', 'C5ZERO', 'c5_generic', '', None):
             self.assertFalse(esp32flasher.is_esp32_proctype(proctype))
         self.assertEqual(esp32flasher.fpvgate_board_name('xiaoc5'), 'xiaoc5')
         self.assertIsNone(esp32flasher.fpvgate_board_name('Widscan58 c5'))

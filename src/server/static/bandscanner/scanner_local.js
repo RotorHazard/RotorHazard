@@ -916,10 +916,12 @@ class LocalWidscanScanner {
    with its seats, giving the (filtered) RSSI values used for race timing */
 function makeLocalScanner(link, info, sample_mode) {
 	let scanner;
-	if (info.esp32 && sample_mode != 'race') {
-		scanner = info.gate ? new LocalGateScanner(link, info) : new LocalWidscanScanner(link);
+	if (sample_mode != 'race' && info.gate) {
+		scanner = new LocalGateScanner(link, info);
+	} else if (sample_mode != 'race' && info.name.startsWith('Widscan58')) {
+		scanner = new LocalWidscanScanner(link);
 	} else {
-		scanner = new LocalNodeScanner(link, info);
+		scanner = new LocalNodeScanner(link, info);  // (also a generic C5 module: scanned with its seats)
 	}
 	scanner.type = info.esp32 ? 'esp32' : 'node';
 	scanner.name = info.name || __('Node');
@@ -966,7 +968,8 @@ async function connectLocalNode(link) {
 				throw new Error(__('The node has no receiver modules'));
 			}
 			const gate_flag = ['c5zero', 'xiaoc5', 'c5mkaio'].includes(info.name);  // FPVGate firmware
-			info.esp32 = info.name.startsWith('Widscan58') || gate_flag;
+			// a generic C5 node firmware (no scanner protocol of its own) is scanned with its seats, like an ESP32-C5
+			info.esp32 = info.name.startsWith('Widscan58') || gate_flag || info.name == 'c5_generic';
 			info.gate = gate_flag;
 			return info;
 		}

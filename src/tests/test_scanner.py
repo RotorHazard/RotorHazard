@@ -491,6 +491,17 @@ class SeatsScanTest(ScannerTestBase):
         self.assertGreater(min(self.socketio.values.values()), 1)
         self.assertTrue(all(rssi == signal_rssi(freq) for freq, rssi in self.socketio.values.items()))
 
+    def test_generic_proctype(self):
+        # any C5 node firmware can report the generic proctype to be scanned as a C5 module
+        self.nodes[0].firmware_proctype_str = 'c5_generic'
+        self.scanner.open_viewer('a')
+        self.assertTrue(wait_for(lambda: len(self.socketio.values) >= 30, 10.0))
+        self.assertIs(type(self.scanner._source), scanner.C5SeatsSource)
+        self.assertTrue(set(self.socketio.values) <= set(scanner.c5_scan_frequencies()))
+        self.scanner.close_viewer('a')
+        self.wait_stopped()
+        self.assertTrue(all(rssi == signal_rssi(freq) for freq, rssi in self.socketio.values.items()))
+
     def test_single_unsupported_frequency(self):
         self.nodes[0].firmware_proctype_str = 'c5mkaio'
         with mock.patch.object(self.intf, 'scan_read_frequency', return_value=5658):  # (the seat stays on this one)

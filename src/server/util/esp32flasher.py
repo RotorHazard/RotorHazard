@@ -60,6 +60,10 @@ DOWNLOAD_HEADERS ={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:8
 ESP32_PROCTYPE_PREFIXES = ("Widscan58")
 # board names reported as processor type by FPVGate C5MK nodes
 FPVGATE_BOARD_NAMES = ("c5zero", "xiaoc5", "c5mkaio")
+# processor type a generic ESP32-C5 node firmware can report: it claims no firmware-specific scanner protocol,
+# only that its seats answer the standard node commands used for scanning (WRITE_FREQUENCY, READ_FREQUENCY,
+# and READ_LAP_PASS_STATS at API level 32 or later)
+C5_GENERIC_PROCTYPE = "c5_generic"
 # FPVGate C5MK release package: .zip file with these parts (no manifest), at the offsets given in its INSTALL.md
 FPVGATE_PARTS = (("bootloader.bin", 0x2000), ("partitions.bin", 0x8000), \
                  ("ota_data_initial.bin", 0xf000), ("firmware.bin", 0x20000))

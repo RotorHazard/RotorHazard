@@ -18,7 +18,7 @@ from url_port import is_revision_reply
 from scan_frequencies import FILL_PASS_INTERVAL, C5_ROTATION_HZ, C5_READINGS, C5_MAX_OFFSET_MHZ, C5_BLOCK_MHZ, \
     C5_CHANNEL_NAMES, C5_FRAME_LEVELS, C5_SEAT_WAIT_MS, C5_SEAT_MAX_WAIT_MS, C5_SEAT_NO_RSSI, GATE_READINGS, GATE_GROUP_SIZE, NODE_BANDS, LABEL_BANDS, NODE_EDGE_MHZ, C5_MIN_MHZ, C5_MAX_MHZ, C5_FILL_MIN_MHZ, C5_FILL_CHANNEL_MHZ, VIEW_BANDS, SINGLE_FREQ_VIEW, SINGLE_FREQ_RANGES, \
     channel_frequencies, node_scan_frequencies, c5_scan_frequencies, band_range, view_bands, labeled_frequencies, local_scan_frequencies
-from util.esp32flasher import is_esp32_proctype, fpvgate_board_name
+from util.esp32flasher import is_esp32_proctype, fpvgate_board_name, C5_GENERIC_PROCTYPE
 
 logger = logging.getLogger(__name__)
 
@@ -608,7 +608,8 @@ class BandScanner:
             if serial_obj is not None:
                 if id(serial_obj) in modules:  # (only the first node of a module has its type)
                     modules[id(serial_obj)][1].append(node)
-                elif proctype_str and is_esp32_proctype(proctype_str) and 'c5' in proctype_str.lower():
+                elif proctype_str and (is_esp32_proctype(proctype_str) or \
+                        proctype_str == C5_GENERIC_PROCTYPE) and 'c5' in proctype_str.lower():
                     modules[id(serial_obj)] = (interface, [node])
         return list(modules.values())
 
