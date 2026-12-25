@@ -61,17 +61,18 @@ class Esp32Fwupd:
         return None, False
 
     # returns the pathname of the firmware package for the ESP32 node selected for update (or connected node with
-    #  the given processor type if none selected), or None if not an ESP32 node
+    #  the given processor type if none selected), or None if not an ESP32 node; 'esp32_flag' is True if the connected
+    #  node is known to be an ESP32 node (its processor type may then be an unrecognized one)
     @staticmethod
-    def default_fw_pathname(fwupd_selection, cur_proctype_str):
+    def default_fw_pathname(fwupd_selection, cur_proctype_str, esp32_flag=False):
         if fwupd_selection:
             if fwupd_selection['type'] == FWUPD_TYPE_ESP32:
                 return next(iter(NODE_ESP32_FW_PATHNAMES.values()))
-        elif cur_proctype_str:
+        elif cur_proctype_str or esp32_flag:
             for typ_prefix, path_str in NODE_ESP32_FW_PATHNAMES.items():
-                if cur_proctype_str.startswith(typ_prefix):
+                if cur_proctype_str and cur_proctype_str.startswith(typ_prefix):
                     return path_str
-            if esp32flasher.is_esp32_proctype(cur_proctype_str):  # (such as FPVGate node)
+            if esp32_flag or esp32flasher.is_esp32_proctype(cur_proctype_str):  # (such as FPVGate node)
                 return next(iter(NODE_ESP32_FW_PATHNAMES.values()))
         return None
 
@@ -91,10 +92,14 @@ class Esp32Fwupd:
 
     # returns True if the node board selected for firmware update is an ESP32 module
     def is_board_selected(self):
+        import util.SerialPortInfo as SerialPortInfo  #pylint: disable=import-outside-toplevel
         fwupd_selection = self._get_fwupd_selection()
         if fwupd_selection and fwupd_selection['type'] == FWUPD_TYPE_ESP32:
             return True
-        return esp32flasher.is_esp32_proctype(self._current_proctype())
+        if esp32flasher.is_esp32_proctype(self._current_proctype()):
+            return True
+        port_str = self._get_fwupd_port()
+        return bool(port_str) and SerialPortInfo.is_espressif_usb_port(port_str)
 
     # returns True if the node selected for firmware update runs firmware that accepts the bootloader text command
     def _is_bootloader_cmd_node(self):
@@ -155,7 +160,7 @@ class Esp32Fwupd:
             info_str += __("Current firmware version: ") + cur_ver_str + ((" (" + cur_typ_str + ")") if cur_typ_str else "")
         else:
             info_str += __("Current firmware version: ") + __("(unknown)") + self._boot_note_str(port_str, cur_ver_str)
-        if cur_typ_str and not esp32flasher.is_esp32_proctype(cur_typ_str):
+        if cur_typ_str and not self.is_board_selected():
             info_str += "<br><br><b>{}</b>: ".format(__("Warning")) + \
                         __("Firmware package chip type ({}) does not match current processor type ({})").\
                         format(package.chip_family, cur_typ_str)
