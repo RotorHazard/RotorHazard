@@ -5,7 +5,7 @@ import logging
 import gevent.lock
 
 import serial_node
-from RHInterface import RHInterface, READ_FREQUENCY
+from RHInterface import RHInterface, READ_FREQUENCY, READ_RHFEAT_FLAGS
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,7 @@ class ScanPort:
         self.port = port
         self.label = port  # for the page; includes the type of node once that is known
         self.type_name = 'esp32'  # type of scan source last used with the port
+        self.scanner_mode = True  # True if the sample mode could be selected for it
         self.nodes = []
         self.lock = gevent.lock.RLock()  # held while opening the port
         self.interface = ScanPortInterface()
@@ -53,6 +54,8 @@ class ScanPort:
         for node in nodes:
             node.io_lock = io_lock
             node.init()
+            if node.api_level >= 32:
+                node.rhfeature_flags = self.interface.get_value_16(node, READ_RHFEAT_FLAGS) or 0
             node.scan_saved_freq = self.interface.get_value_16(node, READ_FREQUENCY)
         self.nodes = nodes
         self.label = '{} ({})'.format(nodes[0].firmware_proctype_str or 'USB', self.port)
