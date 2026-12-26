@@ -132,12 +132,6 @@ Zainstaluj bibliotekę Python:
 sudo python setup.py install
 ```
 
-### Java Support
-Java umożliwia kalkulację oceny zniekształceń intermodulacyjnych „IMD score”. Jeśli zainstalowałeś w kroku pierrwszym “RASPBIAN WITH DESKTOP”, ten krok nie powinien być konieczny. W innym wypadku:
-```
-sudo apt install default-jdk-headless
-```
-
 ## Przygotuj System
 ### Zrestartuj System
 Po tym jak powyższe kroki zostaną przeprowadzone system powinien być zrestartowany poprzez następujące komendy:

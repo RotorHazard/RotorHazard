@@ -57,7 +57,6 @@ import io
 import os
 import sys
 import base64
-import subprocess
 import importlib
 # import copy
 import functools
@@ -244,7 +243,6 @@ Filters = FilterManager(RHAPI)
 RaceContext.filters = Filters
 EventActionsObj = None
 LedStripObj = None
-Use_imdtabler_jar_flag = False  # set True if IMDTabler.jar is available
 Server_ipaddress_str = None
 ShutdownButtonInputHandler = None
 Server_secondary_mode = None
@@ -268,7 +266,6 @@ AudioHandoffPending = set()
 
 ERROR_REPORT_INTERVAL_SECS = 600  # delay between comm-error reports to log
 
-IMDTABLER_JAR_NAME =  PROGRAM_DIR + '/static/IMDTabler.jar'
 NODE_FW_PATHNAME = "firmware/RH_S32_BPill_node.bin"
 FWUPD_TYPE_S32BPILL = 'S32_BPill'
 # node board selected for firmware update (dict with 'port', 'type', 'version', 'proctype'), if any
@@ -1087,8 +1084,7 @@ def on_load_data(data):
             RaceContext.rhui.emit_environmental_data(nobroadcast=True)
         elif load_type == 'frequency_data':
             RaceContext.rhui.emit_frequency_data(nobroadcast=True)
-            if Use_imdtabler_jar_flag:
-                heartbeat_thread_function.imdtabler_flag = True
+            heartbeat_thread_function.imdtabler_flag = True
         elif load_type == 'heat_list':
             RaceContext.rhui.emit_heat_list(nobroadcast=True)
         elif load_type == 'heat_data':
@@ -1144,7 +1140,7 @@ def on_load_data(data):
         elif load_type == 'callouts':
             RaceContext.rhui.emit_callouts()
         elif load_type == 'imdtabler_page':
-            RaceContext.rhui.emit_imdtabler_page(IMDTABLER_JAR_NAME, Use_imdtabler_jar_flag, nobroadcast=True)
+            RaceContext.rhui.emit_imdtabler_page(nobroadcast=True)
         elif load_type == 'vrx_list':
             RaceContext.rhui.emit_vrx_list(nobroadcast=True)
         elif load_type == 'backups_list':
@@ -1235,8 +1231,7 @@ def on_set_frequency(data):
         })
 
     RaceContext.rhui.emit_frequency_data()
-    if Use_imdtabler_jar_flag:
-        heartbeat_thread_function.imdtabler_flag = True
+    heartbeat_thread_function.imdtabler_flag = True
 
 @SOCKET_IO.on('set_frequency_preset')
 @requires_socketio_auth
@@ -1286,8 +1281,7 @@ def on_set_frequency_preset(data):
 
     set_all_frequencies(payload)
     RaceContext.rhui.emit_frequency_data()
-    if Use_imdtabler_jar_flag:
-        heartbeat_thread_function.imdtabler_flag = True
+    heartbeat_thread_function.imdtabler_flag = True
     RaceContext.interface.set_all_frequencies(payload)
 
 def set_all_frequencies(freqs):
@@ -1790,8 +1784,7 @@ def on_set_profile(data, emit_vals=True):
             RaceContext.rhui.emit_node_tuning()
             RaceContext.rhui.emit_enter_and_exit_at_levels()
             RaceContext.rhui.emit_frequency_data()
-            if Use_imdtabler_jar_flag:
-                heartbeat_thread_function.imdtabler_flag = True
+            heartbeat_thread_function.imdtabler_flag = True
 
         RaceContext.interface.set_all_frequencies(freqs)
         RaceContext.calibration.hardware_set_all_enter_ats(enter_ats)
@@ -3887,8 +3880,7 @@ def get_callout_text(data):
 @catchLogExceptionsWrapper
 def imdtabler_update_freqs(data):
     ''' Update IMDTabler page with new frequencies list '''
-    if Use_imdtabler_jar_flag:  # only invoke the jar if it was found at startup
-        RaceContext.rhui.emit_imdtabler_data(IMDTABLER_JAR_NAME, data['freq_list'].replace(',',' ').split(), nobroadcast=True)
+    RaceContext.rhui.emit_imdtabler_data(data['freq_list'].replace(',',' ').split(), nobroadcast=True)
 
 @SOCKET_IO.on('clean_cache')
 @requires_socketio_auth
@@ -4253,7 +4245,7 @@ def heartbeat_thread_function():
             if heartbeat_thread_function.imdtabler_flag and \
                     (heartbeat_thread_function.iter_tracker % HEARTBEAT_DATA_RATE_FACTOR) == 0:
                 heartbeat_thread_function.imdtabler_flag = False
-                RaceContext.rhui.emit_imdtabler_rating(IMDTABLER_JAR_NAME)
+                RaceContext.rhui.emit_imdtabler_rating()
 
             # emit rest of node data, but less often:
             if (heartbeat_thread_function.iter_tracker % (4*HEARTBEAT_DATA_RATE_FACTOR)) == 0:
@@ -5736,28 +5728,6 @@ def rh_program_initialize(reg_endpoints_flag=True):
                                                                             team_racing_mode=0,
                                                                             start_behavior=0,
                                                                             points_method=None)
-
-        # Import IMDTabler
-        if os.path.exists(IMDTABLER_JAR_NAME):  # if 'IMDTabler.jar' is available
-            try:
-                java_ver = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT).decode("utf-8")
-                logger.debug('Found installed: ' + java_ver.split('\n')[0].strip())
-            except:
-                java_ver = None
-                logger.info('Unable to find java; for IMDTabler functionality try:')
-                logger.info('sudo apt install default-jdk-headless')
-            if java_ver:
-                try:
-                    chk_imdtabler_ver = subprocess.check_output( \
-                        ['java', '-jar', IMDTABLER_JAR_NAME, '-v'], \
-                        stderr=subprocess.STDOUT).decode("utf-8").rstrip()
-                    global Use_imdtabler_jar_flag
-                    Use_imdtabler_jar_flag = True  # indicate IMDTabler.jar available
-                    logger.debug('Found installed: ' + chk_imdtabler_ver)
-                except Exception:
-                    logger.exception('Error checking IMDTabler:  ')
-        else:
-            logger.warning('IMDTabler lib not found at: ' + IMDTABLER_JAR_NAME)
 
         # VRx Controllers
         RaceContext.vrx_manager = VRxControlManager(Events, RaceContext, RHAPI, legacy_config=RaceContext.serverconfig.get_section('VRX_CONTROL'))

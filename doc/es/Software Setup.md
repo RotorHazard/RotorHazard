@@ -135,12 +135,6 @@ Instale la biblioteca Python:
 sudo python setup.py install
 ```
 
-### Soporte Java
-Java permite el cálculo de las puntuaciones de IMD. Si comenzó con RASPBIAN WITH DESKTOP, este paso no debería ser necesario ya que Java está instalado de manera predeterminada. De otra manera:
-```
-sudo apt install default-jdk-headless
-```
-
 ## Preparar el Sistema
 ### Reiniciar el Sistema
 Después de realizar los pasos de configuración anteriores, el sistema debe reiniciarse ingresando lo siguiente:

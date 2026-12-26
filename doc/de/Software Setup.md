@@ -185,14 +185,6 @@ Installieren Sie die Python-Bibliothek:
 sudo python setup.py install
 ```
 
-### Java-Unterstützung
-
-Java ermöglicht die Berechnung von IMD-Scores. Wenn Sie mit RASPBIAN MIT GRAFISCHER OBERFLÄCHE begonnen haben, sollte dieser Schritt nicht erforderlich sein, da Java standardmäßig installiert ist. Andernfalls:
-
-```
-sudo apt install default-jdk-headless
-```
-
 ## System vorbereiten
 
 ### System neu starten

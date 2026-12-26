@@ -423,6 +423,28 @@ class ServerTest(unittest.TestCase):
         with self.assertLogs('RHRace', level='WARNING'):
             server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
 
+    # IMDTabler
+
+    def test_imdtabler(self):
+        def set_freqs(*freqs):
+            profile = mock.Mock(frequencies=json.dumps({'f': list(freqs)}))
+            return mock.patch.object(type(server.RaceContext.race), 'profile', profile)
+        with set_freqs(5658, 5695, 5760, 5800, 5880, 5917, 0, 5917):
+            self.client.emit('load_data', {'load_types': ['imdtabler_page']})
+            resp = self.get_response('imdtabler_data')
+            self.assertEqual(resp['freq_list'], '5658 5695 5760 5800 5880 5917')
+            self.assertEqual(resp['version_str'], 'IMDTabler Version 1.4')
+            self.assertIn('IMD rating (100=best): 29<', resp['table_data'])
+            server.RaceContext.rhui.emit_imdtabler_rating()
+            self.assertEqual(self.get_response('imdtabler_rating'), {'imd_rating': '29'})
+        with set_freqs(5658, 5695, 0, 0):
+            server.RaceContext.rhui.emit_imdtabler_rating()
+            self.assertEqual(self.get_response('imdtabler_rating'), {'imd_rating': None})
+        self.client.emit('imdtabler_update_freqs', {'freq_list': '5800,5810 x 5830'})
+        resp = self.get_response('imdtabler_data')
+        self.assertEqual(resp['freq_list'], '5800 5810 5830')
+        self.assertIn('IMD rating (100=best): -43<', resp['table_data'])
+
     # Node firmware update
 
     def test_select_fwupd_port(self):
