@@ -402,6 +402,35 @@ class ServerTest(unittest.TestCase):
             })
         self.assertAlmostEqual(server.RaceContext.race.start_time_epoch_ms, assigned_ms + 250, delta=2)
 
+    def test_scheduled_stage_uses_countdown_target(self):
+        self._restore_race_after()
+        race = server.RaceContext.race
+        config = server.RaceContext.serverconfig.config['GENERAL']
+        with mock.patch.dict(config, {'SYNC_LEADTIME_SECS': 5}), \
+                mock.patch.multiple(race.format, staging_fixed_tones=2, start_delay_min_ms=500, start_delay_max_ms=0):
+            race.schedule(8)
+            target = race.scheduled_time
+            race.check_scheduled_race(target - 5.1)
+            self.assertTrue(race.scheduled)
+            # Simulate a heartbeat arriving partway through the lead window.
+            with mock.patch('RHRace.monotonic', return_value=target - 4):
+                race.check_scheduled_race(target - 4)
+            self.assertFalse(race.scheduled)
+            self.assertEqual(race.stage_time_monotonic, target)
+            self.assertEqual(race.start_time_monotonic, target + 1.5)
+
+    def test_scheduled_stage_waits_for_unfinished_race(self):
+        race = server.RaceContext.race
+        with mock.patch.object(race, 'stage') as stage, \
+                mock.patch.object(race, 'race_status', RaceStatus.RACING), \
+                mock.patch.object(race, 'scheduled', True), \
+                mock.patch.object(race, 'scheduled_time', 100):
+            race.check_scheduled_race(99.9)
+            stage.assert_not_called()
+            race.check_scheduled_race(100)
+            race.check_scheduled_race(101)
+            stage.assert_called_once_with(from_scheduler=True, scheduled_stage_time=None)
+
     def test_stage_assigned_start_after_slow_setup(self):
         from time import monotonic
         self._restore_race_after()
