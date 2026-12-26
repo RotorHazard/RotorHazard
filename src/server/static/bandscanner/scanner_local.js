@@ -394,7 +394,11 @@ class LocalNodeLink {
 
 /* Scans with nodes via the node protocol (Arduino, or the first node of an S32_BPill, or all nodes of an ESP32-C5) */
 class LocalNodeScanner {
+	static REVISION_REQUEST = 0x22;
+	static NODE_MODE_ATTEMPTS = 20;
+
 	constructor(link, info) {
+		this.scanning = false;  // true while an ESP32-C5 is in its scanner mode
 		this.link = link;
 		this.info = info;
 		this.count = info.esp32 ? Math.max(info.count, 1) : 1;
@@ -481,6 +485,18 @@ class LocalNodeScanner {
 		}
 	}
 
+	// waits until the module answers as a node
+	async waitNodeMode() {
+		for (let i = 0; i < LocalNodeScanner.NODE_MODE_ATTEMPTS; i++) {
+			const reply = await this.link.readBlock(LocalNodeScanner.REVISION_REQUEST, 2, 1);
+			await localScanSleep(50);  // (for any other data to be received)
+			if (reply && reply[0] == 0x25) {
+				return;
+			}
+		}
+		throw new Error(__('No reply from the node'));
+	}
+
 	// restores the frequency of each node, checking that it was set
 	async end() {
 		for (let idx = 0; idx < this.saved_freqs.length; idx++) {
@@ -511,13 +527,10 @@ class LocalNodeScanner {
 /* Scans with an ESP32-C5 module running FPVGate firmware, using its scanner mode (see 'FPVGateSource' in scanner.py), or
    with its seats if that mode can't be used */
 class LocalGateScanner extends LocalNodeScanner {
-	static REVISION_REQUEST = 0x22;
-	static NODE_MODE_ATTEMPTS = 20;
 	static crc_table = null;
 
 	constructor(link, info) {
 		super(link, info);
-		this.scanning = false;  // true if the module is in its scanner mode
 		this.status = null;
 	}
 
@@ -658,15 +671,7 @@ class LocalGateScanner extends LocalNodeScanner {
 			await this.writeText('pilots ' + this.status.pilots);
 			await localScanSleep(50);
 		}
-		let done = false;
-		for (let i = 0; i < LocalGateScanner.NODE_MODE_ATTEMPTS && !done; i++) {
-			const reply = await this.link.readBlock(LocalGateScanner.REVISION_REQUEST, 2, 1);
-			done = !!reply && reply[0] == 0x25;
-			await localScanSleep(50);  // (for any other data to be received)
-		}
-		if (!done) {
-			throw new Error(__('No reply from the node'));
-		}
+		await this.waitNodeMode();
 		this.scanning = false;
 		for (let idx = 0; idx < this.count; idx++) {
 			const [enter_at, exit_at] = this.saved_levels[idx];
@@ -731,9 +736,11 @@ class LocalGateScanner extends LocalNodeScanner {
 	}
 }
 
-/* Scans with an ESP32-C5 module running Widscan58 firmware, using its monitor mode (see 'Widscan58Source' in scanner.py) */
-class LocalWidscanScanner {
-	constructor(link) {
+/* Scans with an ESP32-C5 module running Widscan58 firmware, using its monitor mode (see 'Widscan58Source' in scanner.py), or
+   with its seats if that mode can't be used */
+class LocalWidscanScanner extends LocalNodeScanner {
+	constructor(link, info) {
+		super(link, info);
 		// (see scan_frequencies.py)
 		this.ROTATION_HZ = SCAN_SETTINGS.c5_rotation_hz;
 		this.READINGS = SCAN_SETTINGS.c5_readings;
@@ -741,7 +748,6 @@ class LocalWidscanScanner {
 		this.BLOCK_MHZ = SCAN_SETTINGS.c5_block_mhz;
 		this.NAMES = SCAN_SETTINGS.c5_channel_names;
 		this.FRAME_LEVELS = SCAN_SETTINGS.c5_frame_levels;
-		this.link = link;
 		this.end_cmds = ['PROTOCOL RH'];
 	}
 
@@ -823,6 +829,26 @@ class LocalWidscanScanner {
 	}
 
 	async begin() {
+		await super.begin();
+		try {
+			this.scanning = true;
+			await this.startMonitor();
+		} catch (err) {
+			if (this.link.lost) {
+				throw err;
+			}
+			if (this.end_cmds.length > 1) {
+				await this.commands(this.end_cmds);
+			} else {  // monitor mode not started, or not known if it was
+				await this.link.write(new TextEncoder().encode(this.end_cmds[0] + '\n'));
+				await localScanSleep(50);
+			}
+			await this.waitNodeMode();
+			this.scanning = false;
+		}
+	}
+
+	async startMonitor() {
 		const readJson = async (cmd, start) => JSON.parse((await this.command(cmd, start)).substring(start.length));
 		this.link.data = [];
 		const node_config = await readJson('CONFIG?', 'CONFIG ');
@@ -896,6 +922,10 @@ class LocalWidscanScanner {
 	}
 
 	async sweep(freqs, values_fn) {
+		if (!this.scanning) {
+			await super.sweep(freqs, values_fn);
+			return;
+		}
 		for (const group of this.groups(freqs)) {
 			if (!values_fn(await this.measure(group))) {
 				return;
@@ -904,27 +934,43 @@ class LocalWidscanScanner {
 	}
 
 	async end() {
-		await this.commands(this.end_cmds);
+		if (this.scanning) {
+			await this.commands(this.end_cmds);
+		} else {
+			await super.end();
+		}
 	}
 
 	abandon() {
-		this.link.write(new TextEncoder().encode(this.end_cmds.join('\n') + '\n')).catch(() => {});
+		if (this.scanning) {
+			this.link.write(new TextEncoder().encode(this.end_cmds.join('\n') + '\n')).catch(() => {});
+		} else {
+			super.abandon();
+		}
 	}
 }
 
-/* Returns the scanner for a node, given what 'connectLocalNode()' returned; in 'race' sample mode an ESP32-C5 is scanned
-   with its seats, giving the (filtered) RSSI values used for race timing */
-function makeLocalScanner(link, info, sample_mode) {
-	let scanner;
-	if (info.esp32 && sample_mode != 'race') {
-		scanner = info.gate ? new LocalGateScanner(link, info) : new LocalWidscanScanner(link);
-	} else {
-		scanner = new LocalNodeScanner(link, info);
+/* Returns the scanner classes to try for a node, given what 'connectLocalNode()' returned; in 'race' sample mode an ESP32-C5
+   is scanned with its seats, giving the (filtered) RSSI values used for race timing */
+function localScannerClasses(info, sample_mode) {
+	if (!info.esp32 || sample_mode == 'race') {
+		return [LocalNodeScanner];
 	}
-	scanner.type = info.esp32 ? 'esp32' : 'node';
-	scanner.name = info.name || __('Node');
-	scanner.sample_mode = sample_mode;
-	return scanner;
+	if (!info.generic) {
+		return info.scanner_classes;
+	}
+	const found = info.scanner_classes.filter(item => info.checked_modes.get(item));
+	const unchecked = info.scanner_classes.filter(item => !info.checked_modes.has(item));
+	return found.length ? found : (unchecked.length ? unchecked : [LocalNodeScanner]);
+}
+
+/* Returns true if the sample mode can be selected for a node (see '_has_scanner_mode()' in scanner.py) */
+function localHasScannerMode(info, sample_mode) {
+	const modes = info.checked_modes;
+	if (info.generic) {
+		return [...modes.values()].includes(true) || (sample_mode == 'race' && !modes.size);
+	}
+	return info.esp32 && modes.get(info.scanner_classes[0]) !== false;
 }
 
 /* Opens the port, finds which type of node is on it, and returns the information about it */
@@ -962,12 +1008,22 @@ async function connectLocalNode(link) {
 				info.count = reply ? reply[0] : 1;
 				info.multi = info.count > 1;
 			}
+			let stm32_flag = info.name.startsWith('STM32');
+			if (info.multi && !stm32_flag) {
+				const reply = await link.readBlock(0x11, 2);  // READ_RHFEAT_FLAGS
+				stm32_flag = !reply || (reply[1] & 0x04) != 0;  // RHFEAT_STM32_MODE
+			}
 			if (info.count == 0) {
 				throw new Error(__('The node has no receiver modules'));
 			}
 			const gate_flag = ['c5zero', 'xiaoc5', 'c5mkaio'].includes(info.name);  // FPVGate firmware
-			info.esp32 = info.name.startsWith('Widscan58') || gate_flag;
-			info.gate = gate_flag;
+			const widscan_flag = info.name.startsWith('Widscan58');
+			// (an ESP32-C5 with firmware that is not recognized; see 'is_generic_c5_node()' in node_modules.py)
+			info.generic = info.multi && !stm32_flag && !gate_flag && !widscan_flag;
+			info.esp32 = widscan_flag || gate_flag || info.generic;
+			info.scanner_classes = info.generic ? [LocalGateScanner, LocalWidscanScanner] :
+				[gate_flag ? LocalGateScanner : LocalWidscanScanner];
+			info.checked_modes = new Map();  // scanner class -> true if the module has its scanner mode
 			return info;
 		}
 		no_data_flag = no_data_flag || (link.ended_count > 0 && !link.received);
@@ -984,8 +1040,9 @@ async function connectLocalNode(link) {
    getFreqs(type, channels_only) returns the frequencies to scan with the given type ('node' or 'esp32')
    isPaused()
    getSampleMode() returns 'scanner' or 'race'
-   onStatus(state, type, name, error, resuming) with state 'connecting', 'scanning', 'no_port' or 'error'; 'resuming' is
-     true until scanning again after the connection was lost while paused (which is not reported until scanning is resumed)
+   onStatus(state, type, name, error, resuming, scanner_mode) with state 'connecting', 'scanning', 'no_port' or 'error';
+     'resuming' is true until scanning again after the connection was lost while paused (which is not reported until
+     scanning is resumed); 'scanner_mode' (if 'type' is given) is true if the sample mode can be selected
    onValues(values) with [[freq, rssi], ...] */
 class LocalBandScan {
 	constructor(options) {
@@ -993,6 +1050,32 @@ class LocalBandScan {
 		this.stopped = false;
 		this.scanner = null;
 		this.done = this.run();
+	}
+
+	// starts scanning with the node, using the scanner mode of an ESP32-C5 if selected and available; returns the scanner
+	async startScanner(link, info) {
+		const options = this.options;
+		const sample_mode = options.getSampleMode();
+		const classes = localScannerClasses(info, sample_mode);
+		for (const [idx, scanner_class] of classes.entries()) {
+			const scanner = new scanner_class(link, info);
+			scanner.type = info.esp32 ? 'esp32' : 'node';
+			scanner.name = info.name || (info.esp32 ? 'ESP32-C5' : __('Node'));
+			scanner.sample_mode = sample_mode;
+			this.scanner = scanner;
+			await scanner.begin();
+			if (scanner_class != LocalNodeScanner) {
+				info.checked_modes.set(scanner_class, scanner.scanning || !!info.checked_modes.get(scanner_class));
+			}
+			if (scanner.scanning || idx == classes.length - 1) {
+				break;
+			}
+			await scanner.end();
+		}
+		if (!this.stopped) {
+			options.onStatus('scanning', this.scanner.type, this.scanner.name, undefined, undefined, localHasScannerMode(info, sample_mode));
+		}
+		return this.scanner;
 	}
 
 	async run() {
@@ -1024,12 +1107,7 @@ class LocalBandScan {
 				options.onStatus('connecting', null, null, null, resuming);
 				link = new LocalNodeLink(port);
 				const info = await connectLocalNode(link);
-				let scanner = makeLocalScanner(link, info, options.getSampleMode());
-				this.scanner = scanner;
-				await scanner.begin();
-				if (!this.stopped) {
-					options.onStatus('scanning', scanner.type, scanner.name);
-				}
+				let scanner = await this.startScanner(link, info);
 				scanning = true;
 				resuming = false;
 				let all_freqs = [];
@@ -1042,17 +1120,14 @@ class LocalBandScan {
 					}
 					if (options.getSampleMode() != scanner.sample_mode) {
 						await scanner.end();
-						scanner = makeLocalScanner(link, info, options.getSampleMode());
-						this.scanner = scanner;
-						await scanner.begin();
+						scanner = await this.startScanner(link, info);
 						pass_num = 0;
 					}
 					if (options.getFreqs(scanner.type).join() != all_freqs.join()) {  // (changes with the selected band)
 						all_freqs = options.getFreqs(scanner.type);
 						pass_num = 0;
 					}
-					const freqs = options.getFreqs(scanner.type,
-						(scanner.type == 'node' || scanner.sample_mode == 'race') && pass_num % SCAN_SETTINGS.fill_pass_interval != 0);
+					const freqs = options.getFreqs(scanner.type, !scanner.scanning && pass_num % SCAN_SETTINGS.fill_pass_interval != 0);
 					pass_num++;
 					const start_time = performance.now();
 					await scanner.sweep(freqs, values => {

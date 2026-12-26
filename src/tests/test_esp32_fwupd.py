@@ -31,6 +31,9 @@ class Esp32FwupdTest(unittest.TestCase):
         self.assertEqual(Esp32Fwupd.default_fw_pathname(None, 'xiaoc5'), path)
         self.assertIsNone(Esp32Fwupd.default_fw_pathname(None, 'STM32F103'))
         self.assertIsNone(Esp32Fwupd.default_fw_pathname(None, None))
+        for proctype in ('c5_generic', None):  # (on an Espressif USB port)
+            self.assertEqual(Esp32Fwupd.default_fw_pathname(None, proctype, True), path)
+        self.assertIsNone(Esp32Fwupd.default_fw_pathname(None, 'c5_generic'))
 
     def test_find_module_port(self):
         with mock.patch.object(Esp32Fwupd, 'is_module_port', side_effect=lambda p: p == '/dev/serial0'), \
@@ -145,6 +148,23 @@ class Esp32FwupdTest(unittest.TestCase):
         self.assertIn('BOOT button', info_str)
         self.assertIn(('upd_enable_update_button',), emitted)
 
+
+    def test_check_package_unrecognized_type(self):
+        import util.SerialPortInfo as SerialPortInfo
+        package = mock.MagicMock(fallback_src=None, board_name=None, chip_family='ESP32-C5')
+        package.summary_str.return_value = 'Widscan58 0.9.2'
+        package.total_size.return_value = 1000
+        for selection, usb_flag, warn_flag in (({'type': FWUPD_TYPE_ESP32}, False, False),
+                                               (None, True, False), (None, False, True)):
+            fwupd, emitted, _calls, _rc = make_fwupd(selection=selection, cur_ver_type=('0.9.2', 'c5_generic'))
+            with mock.patch.object(esp32_fwupd.esp32flasher, 'load_package', return_value=package), \
+                    mock.patch.object(esp32_fwupd.esp32flasher, 'esptool_needs_install', return_value=False), \
+                    mock.patch.object(SerialPortInfo, 'is_espressif_usb_port', return_value=usb_flag):
+                self.assertEqual(fwupd.is_board_selected(), not warn_flag)
+                fwupd.check_src('fw.zip')
+            info_str = [e[1] for e in emitted if e[0] == 'upd_set_info_text'][0]
+            self.assertIn('0.9.2 (c5_generic)', info_str)
+            self.assertEqual('does not match' in info_str, warn_flag)
 
     def test_check_erase_boot_note(self):
         for cur_ver_type, host_uart_flag, note_flag in ((('0.9.2', 'Widscan58'), True, False),

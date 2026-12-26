@@ -56,7 +56,7 @@ A module connected to the server may be flash-updated from the _Update Nodes_ pa
 
 ## Node Modules Hardware Settings
 
-When an ESP32-C5 module is connected, the _Advanced Settings_ page has a _Node Modules_ panel that shows information about the module (port, seats, firmware version, chip, etc). **These settings are for developer use and are not intended for end-user tuning.** For a module running Widscan58 firmware, these receiver settings may also be changed there:
+When an ESP32-C5 module is connected, the _Advanced Settings_ page has a _Node Modules_ panel that shows information about the module (port, seats, firmware version, chip, etc). A module with firmware that is not recognized is listed as "Generic ESP32-C5". **These settings are for developer use and are not intended for end-user tuning.** For a module running Widscan58 firmware, these receiver settings may also be changed there:
 
 * _RX Gain Mode_: Manual, or Hardware (AGC)
 * _RX Gain_: the gain used in Manual mode; higher values reach further, but a nearby VTX overloads the receiver sooner
@@ -65,6 +65,10 @@ When an ESP32-C5 module is connected, the _Advanced Settings_ page has a _Node M
 * _LO Mode_: Group (channels within 40 MHz share a receiver tuning) or Single (one tuning per channel)
 
 Changes are sent to the module at once; use the `Save to Module` button to keep them after the module restarts. A change to _RX Gain_ or _Level Reported_ moves the seat levels, so the EnterAt and ExitAt values may need adjusting afterward. The settings cannot be changed while a race is running (or not yet saved).
+
+## Firmware Development
+
+For what firmware needs to support to work with RotorHazard, see [doc/ESP32-C5 Firmware Details.md](ESP32-C5%20Firmware%20Details.md).
 
 <br/>
 

@@ -64,13 +64,20 @@ RHFEAT_IAP_FIRMWARE = 0x0010    # in-application programming of firmware support
 
 try:
     from util.esp32flasher import is_esp32_proctype
+    from util.SerialPortInfo import is_espressif_usb_port
 except ImportError:
     def is_esp32_proctype(proctype_str):
         return False
+    def is_espressif_usb_port(port):
+        return False
 
-# returns True if given node is an ESP32 node that is flash-updated via esptool
+# returns True if given node is an ESP32 node that is flash-updated via esptool: with a known processor type, or on the
+#  native USB port of an Espressif chip
 def is_esp32_fw_node(node):
-    return is_esp32_proctype(getattr(node, 'firmware_proctype_str', None))
+    if is_esp32_proctype(getattr(node, 'firmware_proctype_str', None)):
+        return True
+    serial_obj = getattr(node, 'serial', None)
+    return serial_obj is not None and is_espressif_usb_port(serial_obj.port)
 
 UPDATE_SLEEP = float(os.environ.get('RH_UPDATE_INTERVAL', '0.1')) # Main update loop delay
 MAX_RETRY_COUNT = 4 # Limit of I/O retries

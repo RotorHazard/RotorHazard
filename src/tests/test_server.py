@@ -423,6 +423,31 @@ class ServerTest(unittest.TestCase):
         with self.assertLogs('RHRace', level='WARNING'):
             server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
 
+    # Node firmware update
+
+    def test_select_fwupd_port(self):
+        import RHInterface
+        self.addCleanup(server.clearFwupdSelection)
+        for proctype, usb_flag, result_type in (('c5_generic', True, 'ESP32'), (None, True, 'ESP32'),
+                                                ('c5_generic', False, None), ('Widscan58 c5', False, 'ESP32'),
+                                                ('STM32F1', False, server.FWUPD_TYPE_S32BPILL)):
+            node = mock.Mock(firmware_proctype_str=proctype, firmware_version_str='1.0')
+            node.serial.port = node.serial.name = 'COM98'
+            intf = mock.Mock(nodes=[node], info_node_obj=None)
+            with mock.patch.object(server.RaceContext.interface, 'get_rh_interface', return_value=intf), \
+                    mock.patch.object(RHInterface, 'is_espressif_usb_port', return_value=usb_flag):
+                result = server.on_select_fwupd_port({'port': 'COM98'})
+            self.assertEqual((result['ok'], result.get('type')), (result_type is not None, result_type), proctype)
+            self.assertEqual(intf.set_fwupd_serial_obj.called, result_type is not None)
+
+    def test_default_fw_unrecognized_type(self):
+        import RHInterface
+        node = mock.Mock(firmware_proctype_str='c5_generic')
+        with mock.patch.object(type(server.RaceContext.interface), 'nodes', new_callable=mock.PropertyMock, return_value=[node]):
+            for usb_flag in (True, False):
+                with mock.patch.object(RHInterface, 'is_espressif_usb_port', return_value=usb_flag):
+                    self.assertEqual('widscan58_esp32c5.zip' in server.getDefNodeFwUpdateUrl(), usb_flag)
+
     # Missing node ports
 
     def _check_missing_ports(self, ports, present, s32_flag=False):

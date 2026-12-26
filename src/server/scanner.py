@@ -20,6 +20,7 @@ from scan_frequencies import FILL_PASS_INTERVAL, C5_ROTATION_HZ, C5_READINGS, C5
     channel_frequencies, node_scan_frequencies, c5_scan_frequencies, band_range, view_bands, labeled_frequencies, local_scan_frequencies
 import util.SerialPortInfo as SerialPortInfo
 from util.esp32flasher import is_esp32_proctype, fpvgate_board_name
+from util.node_modules import is_generic_c5_node
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ RACE_HOLD_SECS = 15.0  # limit for a race start to go from 'prepare_race()' to t
 
 
 def is_c5_node(node):
-    '''Returns True if the node is (the first one) on an ESP32-C5 module'''
+    '''Returns True if the node is (the first one) on an ESP32-C5 module with known firmware'''
     proctype_str = node.firmware_proctype_str
     return bool(proctype_str) and is_esp32_proctype(proctype_str) and 'c5' in proctype_str.lower()
 
@@ -136,7 +137,7 @@ class C5Source(ScanSource):
         super().__init__(interface, nodes, c5_scan_frequencies())
 
     def label(self):
-        return '{} ({})'.format(self.nodes[0].firmware_proctype_str, self.nodes[0].serial.port)
+        return '{} ({})'.format(self.nodes[0].firmware_proctype_str or 'ESP32-C5', self.nodes[0].serial.port)
 
 
 class C5SeatsSource(C5Source):
@@ -197,16 +198,104 @@ class C5SeatsSource(C5Source):
             yield result
 
 
-class FPVGateSource(C5SeatsSource):
-    '''Scans with an ESP32-C5 module running FPVGate firmware, using its (USB) scanner mode: the module measures eight
-       frequencies at a time and continuously sends their levels, in dB; these are converted to the RSSI values that it
-       gives as a node. If the mode can't be used then the module is scanned with its seats.'''
+class C5ScannerSource(C5SeatsSource):
+    '''Scans with the scanner mode of an ESP32-C5 module; if the mode can't be used then the module is scanned with its
+       seats'''
     REPLY_TIMEOUT_SECS = 0.4
-    MAX_ATTEMPTS = 3
+    MAX_ATTEMPTS = 3  # a command is sent again if there is no reply (serial data is occasionally lost)
     NODE_MODE_ATTEMPTS = 20
     NODE_MODE_WAIT_SECS = 0.05
-    READ_SLEEP_SECS = 0.002
     REVISION_REQUEST = b'\x22'
+
+    def __init__(self, interface, nodes):
+        super().__init__(interface, nodes)
+        self.node = nodes[0]
+        self.held_flag = False
+        self.scanning_flag = False  # True while the module is in its scanner mode
+
+    # returns {source class: True if the module has its scanner mode} for those checked since the module was connected
+    @staticmethod
+    def checked_modes(node):
+        reopen_count = getattr(node.serial, 'rh_reopen_count', 0)
+        checked = getattr(node.serial, 'rh_scan_modes', None)
+        if not checked or checked[0] != reopen_count:
+            checked = node.serial.rh_scan_modes = (reopen_count, {})
+        return checked[1]
+
+    # puts the module into its scanner mode; raises IOError if it can't be used
+    def start_scanner(self):
+        raise NotImplementedError
+
+    # returns the module to node mode (also if the scanner mode was not started)
+    def end_scanner(self):
+        raise NotImplementedError
+
+    # waits until the module answers as a node; raises IOError if it does not
+    def wait_node_mode(self):
+        for _ in range(self.NODE_MODE_ATTEMPTS):
+            self.node.raw_read(self.interface)
+            self.node.raw_write(self.interface, self.REVISION_REQUEST)
+            gevent.sleep(self.NODE_MODE_WAIT_SECS)
+            if is_revision_reply(self.node.raw_read(self.interface)):
+                return
+        raise IOError("Unable to return band-scanner module to node mode")
+
+    def open(self):
+        super().open()
+        self.node.hold_port(True)
+        self.held_flag = self.scanning_flag = True
+        try:
+            self.start_scanner()
+        except IOError as ex:
+            logger.info("Scanner mode not used with module on port '{}': {}".format(self.node.serial.port, ex))
+            self.end_scanner()
+            self.scanning_flag = False
+            self.node.hold_port(False)
+            self.held_flag = False
+        modes = self.checked_modes(self.node)
+        modes[type(self)] = self.scanning_flag or modes.get(type(self), False)
+
+    def pass_freqs(self, freqs, pass_num):
+        return freqs if self.scanning_flag else super().pass_freqs(freqs, pass_num)
+
+    # returns the groups of frequencies measured together
+    def groups(self, freqs):
+        raise NotImplementedError
+
+    # returns {frequency: RSSI} for the given group of frequencies
+    def measure(self, freqs):
+        raise NotImplementedError
+
+    def sweep(self, freqs):
+        if not self.scanning_flag:
+            yield from super().sweep(freqs)
+            return
+        for group in self.groups(freqs):
+            with self.lock:
+                if self.closed_flag:
+                    return
+                result = self.measure(group)
+            yield result
+
+    def close(self):
+        with self.lock:
+            if self.held_flag:
+                try:
+                    if self.scanning_flag and not getattr(self.node.serial, 'rh_reopen_pending', False):
+                        self.end_scanner()
+                except Exception as ex:
+                    logger.warning("Error ending band scan on port '{}': {}".format(self.node.serial.port, ex))
+                finally:
+                    self.node.hold_port(False)
+                    self.held_flag = self.scanning_flag = False
+            super().close()
+
+
+class FPVGateSource(C5ScannerSource):
+    '''Scans with an ESP32-C5 module running FPVGate firmware, using its (USB) scanner mode: the module measures eight
+       frequencies at a time and continuously sends their levels, in dB; these are converted to the RSSI values that it
+       gives as a node'''
+    READ_SLEEP_SECS = 0.002
     FRAME_SYNC = b'\xa5\x5a'
     FRAME_HEADER = struct.Struct('<2scH')
     FRAME_CRC = struct.Struct('<H')
@@ -219,10 +308,7 @@ class FPVGateSource(C5SeatsSource):
 
     def __init__(self, interface, nodes):
         super().__init__(interface, nodes)
-        self.node = nodes[0]
         self.buffer = b''
-        self.held_flag = False
-        self.scanning_flag = False
         self.status = {}
 
     @classmethod
@@ -295,7 +381,6 @@ class FPVGateSource(C5SeatsSource):
 
     def start_scanner(self):
         self.buffer = b''
-        self.scanning_flag = True
         self.command('scan on', lambda frame_type, payload: frame_type == b'R')
         text_parts = []
         def check_status(frame_type, payload):
@@ -309,40 +394,21 @@ class FPVGateSource(C5SeatsSource):
         if status['node_gain'] != status['gain']:  # so that the RSSI values are the same
             self.command('gain {}'.format(status['node_gain']), lambda frame_type, payload: frame_type == b'T')
 
-    # returns the module to node mode (which resets its seats)
+    # (this resets the seats of the module)
     def end_scanner(self):
         if self.status:
             if self.status['node_gain'] != self.status['gain']:
                 self.node.raw_write(self.interface, 'gain {}\n'.format(self.status['gain']).encode('ascii'))
             self.node.raw_write(self.interface, 'pilots {}\n'.format(self.status['pilots']).encode('ascii'))
             gevent.sleep(self.NODE_MODE_WAIT_SECS)
-        for _ in range(self.NODE_MODE_ATTEMPTS):
-            self.node.raw_read(self.interface)
-            self.node.raw_write(self.interface, self.REVISION_REQUEST)
-            gevent.sleep(self.NODE_MODE_WAIT_SECS)
-            if is_revision_reply(self.node.raw_read(self.interface)):
-                self.scanning_flag = False
-                return
-        raise IOError("Unable to return band-scanner module to node mode")
-
-    def open(self):
-        super().open()
-        self.node.hold_port(True)
-        self.held_flag = True
-        try:
-            self.start_scanner()
-        except IOError as ex:
-            logger.info("Scanning with seats of module on port '{}': {}".format(self.node.serial.port, ex))
-            self.end_scanner()
-            self.node.hold_port(False)
-            self.held_flag = False
-
-    def pass_freqs(self, freqs, pass_num):
-        return freqs if self.scanning_flag else super().pass_freqs(freqs, pass_num)
+        self.wait_node_mode()
 
     def to_rssi(self, level_db):
         min_db, max_db = self.status['min_db'], self.status['max_db']
         return max(1, min(254, int((level_db - min_db) * 1023 / (max_db - min_db) + 0.5) // 4))
+
+    def groups(self, freqs):
+        return [freqs[pos:pos+GATE_GROUP_SIZE] for pos in range(0, len(freqs), GATE_GROUP_SIZE)]
 
     def measure(self, freqs):
         readings = []
@@ -354,36 +420,10 @@ class FPVGateSource(C5SeatsSource):
         self.command('pilots ' + ','.join(str(freq) for freq in freqs), check_record)
         return {freq: self.to_rssi(statistics.median(levels)) for freq, levels in zip(freqs, zip(*readings))}
 
-    def sweep(self, freqs):
-        if not self.scanning_flag:
-            yield from super().sweep(freqs)
-            return
-        for pos in range(0, len(freqs), GATE_GROUP_SIZE):
-            with self.lock:
-                if self.closed_flag:
-                    return
-                result = self.measure(freqs[pos:pos+GATE_GROUP_SIZE])
-            yield result
 
-    def close(self):
-        with self.lock:
-            if self.held_flag:
-                try:
-                    if self.scanning_flag and not getattr(self.node.serial, 'rh_reopen_pending', False):
-                        self.end_scanner()
-                except Exception as ex:
-                    logger.warning("Error ending band scan on port '{}': {}".format(self.node.serial.port, ex))
-                finally:
-                    self.node.hold_port(False)
-                    self.held_flag = False
-            super().close()
-
-
-class Widscan58Source(C5Source):
+class Widscan58Source(C5ScannerSource):
     '''Scans with an ESP32-C5 module running Widscan58 firmware, using its monitor mode: the module measures up to
        eight frequencies at a time and reports the same RSSI values that it does as a node'''
-    REPLY_TIMEOUT_SECS = 0.4
-    MAX_ATTEMPTS = 3  # a command is sent again if there is no reply (serial data is occasionally lost)
     ROTATION_HZ = C5_ROTATION_HZ
     READINGS = C5_READINGS
     READ_SLEEP_SECS = 0.004
@@ -399,9 +439,7 @@ class Widscan58Source(C5Source):
 
     def __init__(self, interface, nodes):
         super().__init__(interface, nodes)
-        self.node = nodes[0]
         self.buffer = bytearray()
-        self.held_flag = False
         self.monitor_status = {}
 
     # returns the groups of frequencies measured together: some on each side of the receiver's tuning, not near it
@@ -468,12 +506,9 @@ class Widscan58Source(C5Source):
                 gevent.sleep(self.READ_SLEEP_SECS)
         raise IOError("Band-scanner module command '{}' failed: {}".format(cmd_str, error_str))
 
-    def open(self):
-        super().open()
-        node_config = self.read_json('CONFIG?', self.node.send_text_command(self.interface, 'CONFIG?'))
-        self.node.hold_port(True)
-        self.held_flag = True
+    def start_scanner(self):
         self.buffer.clear()
+        node_config = self.read_json('CONFIG?', self.command('CONFIG?', 'CONFIG '))
         self.command('PROTOCOL MONITOR')
         self.monitor_status = self.read_json('STATUS?', self.command('STATUS?', 'STATUS '))
         # uses the gain the module has as a node, so that the RSSI values are the same
@@ -535,31 +570,14 @@ class Widscan58Source(C5Source):
                 gevent.sleep(self.READ_SLEEP_SECS)
         raise IOError("No data from band-scanner module")
 
-    def sweep(self, freqs):
-        for group in self.groups(freqs):
-            with self.lock:
-                if self.closed_flag:
-                    return
-                result = self.measure(group)
-            yield result
-
-    def close(self):
-        with self.lock:
-            if self.held_flag:
-                try:
-                    if not getattr(self.node.serial, 'rh_reopen_pending', False):
-                        self.end_monitor_mode()
-                except Exception as ex:
-                    # (the module also goes back to node mode by itself when the server reads from it)
-                    logger.warning("Error ending band scan on port '{}': {}".format(self.node.serial.port, ex))
-                finally:
-                    self.node.hold_port(False)
-                    self.held_flag = False
-            super().close()
-
     # puts back the monitor-mode settings (for other programs using the module), then the node mode
-    def end_monitor_mode(self):
+    def end_scanner(self):
         status = self.monitor_status
+        if not status:  # monitor mode not started, or not known if it was
+            self.node.raw_write(self.interface, b'PROTOCOL RH\n')
+            gevent.sleep(self.NODE_MODE_WAIT_SECS)
+            self.wait_node_mode()
+            return
         cmds = ['CHANNELS DEFAULT'] + self.receiver_commands(status)
         if 'mode' in status:
             cmds.append('MODE {}'.format(status['mode']))
@@ -573,6 +591,41 @@ class Widscan58Source(C5Source):
                 self.command(cmd_str)
         finally:
             self.command('PROTOCOL RH')
+
+
+class GenericC5Source(C5SeatsSource):
+    '''Scans with an ESP32-C5 module with firmware that is not recognized: with the scanner mode of one of the known types
+       if the module has it (checked once after the module is connected), else with its seats'''
+    MODE_SOURCES = (FPVGateSource, Widscan58Source)
+
+    def __init__(self, interface, nodes):
+        super().__init__(interface, nodes)
+        self.mode_source = None  # source for the scanner mode in use, if any
+
+    def open(self):
+        super().open()
+        modes = C5ScannerSource.checked_modes(self.nodes[0])
+        for source_class in [item for item in self.MODE_SOURCES if modes.get(item)] or \
+                            [item for item in self.MODE_SOURCES if item not in modes]:
+            self.mode_source = source_class(self.interface, self.nodes)
+            self.mode_source.open()
+            if self.mode_source.scanning_flag:
+                return
+            self.mode_source = None
+
+    def pass_freqs(self, freqs, pass_num):
+        return (self.mode_source or super()).pass_freqs(freqs, pass_num)
+
+    def sweep(self, freqs):
+        return (self.mode_source or super()).sweep(freqs)
+
+    def close(self):
+        with self.lock:
+            self.closed_flag = True
+            if self.mode_source:
+                self.mode_source.close()
+            else:
+                super().close()
 
 
 class BandScanner:
@@ -610,16 +663,15 @@ class BandScanner:
         return getattr(getattr(node, 'serial', None), 'rh_reopen_pending', False)
 
     def _c5_modules(self):
-        '''Returns the nodes of each connected ESP32-C5 module, as (interface, nodes)'''
+        '''Returns the nodes of each connected ESP32-C5 module, as (interface, nodes); those with firmware that is not
+           recognized are last'''
         modules = {}
         for interface, node in self._scan_nodes():
             serial_obj = getattr(node, 'serial', None)
-            if serial_obj is not None:
-                if id(serial_obj) in modules:  # (only the first node of a module has its type)
-                    modules[id(serial_obj)][1].append(node)
-                elif is_c5_node(node):
-                    modules[id(serial_obj)] = (interface, [node])
-        return list(modules.values())
+            if serial_obj is not None:  # (only the first node of a module has its type)
+                modules.setdefault(id(serial_obj), (interface, []))[1].append(node)
+        known = [item for item in modules.values() if is_c5_node(item[1][0])]
+        return known + [item for item in modules.values() if is_generic_c5_node(item[1][0])]
 
     def default_node(self):
         '''Returns the highest node with no frequency assigned, or the highest node if all have one'''
@@ -643,7 +695,7 @@ class BandScanner:
         if not scan_port.is_usable():
             return None
         nodes = scan_port.nodes
-        if is_c5_node(nodes[0]):
+        if is_c5_node(nodes[0]) or is_generic_c5_node(nodes[0]):
             source = self._c5_source_class(nodes[0])(scan_port.interface, nodes)
         else:
             source = NodeSource(scan_port.interface, nodes[0])
@@ -652,11 +704,24 @@ class BandScanner:
         return source
 
     def _c5_source_class(self, node):
-        if self._sample_mode == 'race':
-            return C5SeatsSource
-        if node.firmware_proctype_str.startswith('Widscan58'):
-            return Widscan58Source
-        return FPVGateSource if fpvgate_board_name(node.firmware_proctype_str) else C5SeatsSource
+        return C5SeatsSource if self._sample_mode == 'race' else self._c5_scanner_class(node)
+
+    @staticmethod
+    def _c5_scanner_class(node):
+        if fpvgate_board_name(node.firmware_proctype_str):
+            return FPVGateSource
+        return Widscan58Source if is_esp32_proctype(node.firmware_proctype_str) else GenericC5Source
+
+    def _has_scanner_mode(self, source):
+        '''Returns True if the sample mode can be selected for the source; until the module was checked this is True
+           for known firmware, or if 'race' is selected (as the module is not checked then)'''
+        if source.type_name != 'esp32':
+            return False
+        modes = C5ScannerSource.checked_modes(source.nodes[0])
+        source_class = self._c5_scanner_class(source.nodes[0])
+        if source_class is GenericC5Source:
+            return any(modes.values()) or (self._sample_mode == 'race' and not modes)
+        return modes.get(source_class, True)
 
     def _selection_available(self):
         return self._selected_node is not None and any(node is self._selected_node for _, node in self._scan_nodes())
@@ -789,10 +854,12 @@ class BandScanner:
     def get_status(self):
         source = self._source if self._source and self._is_selected(self._source) else self._get_source()
         status = {'state': 'scanning', 'type': None, 'source': None, 'nodes': [], 'mock_only': False, 'selected': None, 'freqs': [], 'error': None,
-                  'sample_mode': self._sample_mode, 'port': self._scan_port.port if self._scan_port else None}
+                  'sample_mode': self._sample_mode, 'port': self._scan_port.port if self._scan_port else None,
+                  'scanner_mode': False}
         if not source and self._scan_port:  # not open (yet), or its connection was lost
             status['type'] = self._scan_port.type_name
             status['source'] = self._scan_port.label
+            status['scanner_mode'] = self._scan_port.scanner_mode
             status['freqs'] = local_scan_frequencies()[status['type']]
             status['state'] = 'error' if self._error_str else 'connecting' if self._active() else 'paused'
             status['error'] = self._error_str
@@ -802,6 +869,9 @@ class BandScanner:
             return status
         status['type'] = source.type_name
         status['source'] = source.label()
+        status['scanner_mode'] = self._has_scanner_mode(source)
+        if source.scan_port:
+            source.scan_port.scanner_mode = status['scanner_mode']
         status['freqs'] = labeled_frequencies(source.freqs)
         if source.type_name == 'node' and not source.scan_port:
             status['selected'] = source.nodes[0].index

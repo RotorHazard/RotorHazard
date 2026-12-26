@@ -405,9 +405,10 @@ def getDefNodeFwUpdateUrl():
         fwupdSelection = getFwupdSelection()
         # use firmware package for ESP32 node if one is connected or an ESP32 module was selected for update
         try:
-            curTypStr = RaceContext.interface.nodes[0].firmware_proctype_str \
-                        if (not fwupdSelection) and len(RaceContext.interface.nodes) else None
-            esp32PathStr = Esp32Fwupd.default_fw_pathname(fwupdSelection, curTypStr)
+            curNode = RaceContext.interface.nodes[0] if (not fwupdSelection) and len(RaceContext.interface.nodes) else None
+            esp32PathStr = Esp32Fwupd.default_fw_pathname(fwupdSelection, \
+                                                          curNode.firmware_proctype_str if curNode else None, \
+                                                          bool(curNode) and isEsp32FwNode(curNode))
             if esp32PathStr:
                 if RELEASE_VERSION.lower().find("dev") > 0:  # if "dev" server version then
                     # use current "dev" firmware at URL (same location as S32_BPill firmware)
@@ -3418,14 +3419,16 @@ def getPortAccessDeniedMsg(port):
     return __("Permission denied for serial port {0}; add the server user ({1}) to the '{2}' group (for example: sudo usermod -aG {2} {1}), then log out and back in and restart the server").\
                 format(port, info['user'], info['group'])
 
-# returns the type of node board for firmware update (ESP32 or S32_BPill) indicated by the given processor type
-def getFwupdTypeForProctype(proctypeStr):
-    if proctypeStr:
-        if esp32flasher.is_esp32_proctype(proctypeStr):
-            return FWUPD_TYPE_ESP32
-        if proctypeStr.upper().startswith('STM32'):
-            return FWUPD_TYPE_S32BPILL
-    return None
+# returns True if the given node is an ESP32 node that is flash-updated via esptool
+def isEsp32FwNode(node):
+    from RHInterface import is_esp32_fw_node  #pylint: disable=import-error
+    return is_esp32_fw_node(node)
+
+# returns the type of node board for firmware update (ESP32 or S32_BPill) that the given node is on
+def getFwupdTypeForNode(node):
+    if (node.firmware_proctype_str or '').upper().startswith('STM32'):
+        return FWUPD_TYPE_S32BPILL
+    return FWUPD_TYPE_ESP32 if isEsp32FwNode(node) else None
 
 @SOCKET_IO.on('select_fwupd_port')
 @requires_socketio_auth
@@ -3448,7 +3451,7 @@ def on_select_fwupd_port(data):
     for node in open_nodes:
         serial_obj = getattr(node, 'serial', None)
         if serial_obj is not None and SerialPortInfo._norm_key(serial_obj.port) == port_key:
-            typeStr = getFwupdTypeForProctype(node.firmware_proctype_str)
+            typeStr = getFwupdTypeForNode(node)
             if not typeStr:
                 logger.info("Node on serial port '{}' (type={}) is not a node board that can be flash-updated".\
                             format(port, node.firmware_proctype_str))
@@ -3478,7 +3481,7 @@ def on_select_fwupd_port(data):
             node.serial.close()
         except Exception:
             pass
-    typeStr = getFwupdTypeForProctype(found_node.firmware_proctype_str) if found_node else None
+    typeStr = getFwupdTypeForNode(found_node) if found_node else None
     if typeStr:
         versionStr = found_node.firmware_version_str
         proctypeStr = found_node.firmware_proctype_str
