@@ -12,6 +12,8 @@ from unittest import mock
 
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
                              'server', 'util'))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                             'interface'))
 
 import esp32flasher  #pylint: disable=import-error
 import SerialPortInfo  #pylint: disable=import-error
