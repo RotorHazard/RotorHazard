@@ -85,7 +85,7 @@
 
 				$('#current-laps tr').remove();
 
-				display_laps = node_index.laps
+				display_laps = node_index.laps.filter(function(lap) { return !lap.deleted; });
 				while (display_laps.length > 10) {
 					display_laps.shift();
 				}

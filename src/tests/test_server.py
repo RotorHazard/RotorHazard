@@ -1452,6 +1452,25 @@ class ServerTest(unittest.TestCase):
         race.discard_laps()
         self.assertIsNone(server.RHAPI.race.lap_insert(0, 20000))
 
+    def test_fastest_lap_skips_ignored_laps(self):
+        self.auto_adjust_heat()
+        config = server.RaceContext.serverconfig
+        self.addCleanup(config.set_item, 'TIMING', 'MinLapBehavior', config.get_item_int('TIMING', 'MinLapBehavior'))
+        config.set_item('TIMING', 'MinLapBehavior', 2)  # ignore lower peaks
+        race, node = self.start_race_with_lap()
+        race.node_laps[0] = []
+
+        # each gate pass is recorded twice, and the lower peak of the two is ignored
+        for seconds, peak in ((5, 80), (6, 100), (36, 100), (38, 80), (61, 100), (62, 80)):
+            race.add_lap(node, race.start_time_monotonic + seconds, LapSource.REALTIME, peak=peak)
+
+        seat = race.get_lap_results()['node_index'][0]
+        self.assertEqual([lap['deleted'] for lap in seat['laps']], [True, False, False, True, False, True])
+        # laps are 30 and 25 s; the ignored passes and the first crossing are not the fastest lap
+        self.assertEqual(seat['fastest_lap_index'], 4)
+
+        race.discard_laps()
+
     def test_resave_laps_socket(self):
         pilot = server.RHAPI.db.pilot_add()
         heat = server.RHAPI.db.heat_add()
