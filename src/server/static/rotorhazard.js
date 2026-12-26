@@ -1771,6 +1771,15 @@ function confirm_esp32_flash_update(port) {
 	});
 }
 
+// returns the text describing a port in the reply to 'list_serial_ports'
+function get_serial_port_desc(port) {
+	var desc = [];
+	if (port.description) desc.push(port.description);
+	if (port.serial_number) desc.push('S/N ' + port.serial_number);
+	if (port.vid && port.pid) desc.push('VID:PID ' + port.vid + ':' + port.pid);
+	return desc.join(', ');
+}
+
 // shows a popup listing the serial ports, with a button (labeled 'button_text') for each port not excluded
 //  by 'skip_fn(port)' (which returns the text to show instead, or null), and an entry field for a port address
 //  with the same button; 'select_fn(port)' is called on click
@@ -1839,11 +1848,7 @@ function show_serial_port_list_popup(title, button_text, skip_fn, select_fn) {
 			msg.ports.forEach(function (port) {
 				var row = $('<tr>').appendTo(table);
 				$('<td>').append($('<code>').text(port.device)).appendTo(row);
-				var desc = [];
-				if (port.description) desc.push(port.description);
-				if (port.serial_number) desc.push('S/N ' + port.serial_number);
-				if (port.vid && port.pid) desc.push('VID:PID ' + port.vid + ':' + port.pid);
-				$('<td>').text(desc.join(', ')).appendTo(row);
+				$('<td>').text(get_serial_port_desc(port)).appendTo(row);
 				var action_cell = $('<td>').appendTo(row);
 				var skip_text = skip_fn ? skip_fn(port) : null;
 				if (skip_text) {

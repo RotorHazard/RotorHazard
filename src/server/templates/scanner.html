@@ -29,7 +29,7 @@
 			no_range: {{ __('This frequency can not be used with the module')|tojson }},
 			enter: {{ __('Enter')|tojson }},
 			ago: {{ __('s ago')|tojson }}
-		}, {{ local_freqs|tojson }});
+		}, {{ local_freqs|tojson }}, {{ server_port|tojson }});
 	});
 </script>
 {% endblock %} {% block content %}

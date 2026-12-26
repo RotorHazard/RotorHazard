@@ -1368,9 +1368,10 @@ const BAND_SCAN_TEXT = {
 };
 
 /* Sets up the page; 'text' has the translated text and 'local_freqs' the frequencies for scanning with a local port;
-   'socket' is null for the stand-alone page, which only scans with a local port; returns an object with
+   'socket' is null for the stand-alone page, which only scans with a local port; 'server_port' is the network port of the
+   server; returns an object with
    'stopLocalScan()' */
-function setupBandScanner(socket, text, local_freqs) {
+function setupBandScanner(socket, text, local_freqs, server_port = null) {
 	text = Object.assign({}, BAND_SCAN_TEXT, text);
 	const PEAK_STEADY_MS = 500;
 	const PEAK_LINGER_MS = 2000;  // time the peak text stays after there is no peak, unless a new one is shown
@@ -1778,7 +1779,7 @@ function setupBandScanner(socket, text, local_freqs) {
 		select.val(status.selected);
 		$('#scan_node_select').toggle(status.type == 'node' && !status.mock_only && !status.local && status.nodes.length > 1);
 		let using = '';
-		if (status.local || status.type == 'esp32') {
+		if (status.local || status.type == 'esp32' || status.port) {
 			using = status.source;
 		} else if (status.mock_only) {
 			using = text.mock_nodes;
@@ -1920,6 +1921,16 @@ function setupBandScanner(socket, text, local_freqs) {
 		});
 	}
 
+	// scans with the node on a port of the server computer, or with the server's nodes if 'port' is null
+	function selectServerPort(port) {
+		selectPort(null, '');
+		socket.emit('band_scan_port', {port: port}, function (reply) {
+			if (reply && reply.error) {
+				show_serial_port_popup(reply.error);
+			}
+		});
+	}
+
 	if (socket) {
 		socket.on('band_scan_status', showServerStatus);
 		socket.on('band_scan_data', function (msg) {
@@ -1957,7 +1968,8 @@ function setupBandScanner(socket, text, local_freqs) {
 		refresh();
 	});
 	$('#scan_select_port').on('click', function () {
-		showLocalPortPopup(local_scan ? rotorhazard.band_scan_port : '', selectPort, !!socket);
+		showLocalPortPopup(local_scan ? rotorhazard.band_scan_port : '', selectPort,
+			socket && {port: server_status && server_status.port, remote: isRemoteServer(server_port), select_fn: selectServerPort});
 	});
 	// (the browser may only give access to the port again after a click, as Firefox does when the page is reloaded)
 	$('#scan_reconnect').on('click', () => requestLocalPort(selectPort, rotorhazard.band_scan_port));

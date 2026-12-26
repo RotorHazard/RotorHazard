@@ -18,6 +18,7 @@ from url_port import is_revision_reply
 from scan_frequencies import FILL_PASS_INTERVAL, C5_ROTATION_HZ, C5_READINGS, C5_MAX_OFFSET_MHZ, C5_BLOCK_MHZ, \
     C5_CHANNEL_NAMES, C5_FRAME_LEVELS, C5_SEAT_WAIT_MS, C5_SEAT_MAX_WAIT_MS, C5_SEAT_NO_RSSI, GATE_READINGS, GATE_GROUP_SIZE, NODE_BANDS, LABEL_BANDS, NODE_EDGE_MHZ, C5_MIN_MHZ, C5_MAX_MHZ, C5_FILL_MIN_MHZ, C5_FILL_CHANNEL_MHZ, VIEW_BANDS, SINGLE_FREQ_VIEW, SINGLE_FREQ_RANGES, \
     channel_frequencies, node_scan_frequencies, c5_scan_frequencies, band_range, view_bands, labeled_frequencies, local_scan_frequencies
+import util.SerialPortInfo as SerialPortInfo
 from util.esp32flasher import is_esp32_proctype, fpvgate_board_name
 
 logger = logging.getLogger(__name__)
@@ -30,9 +31,16 @@ SAMPLE_MODES = ('scanner', 'race')  # an ESP32-C5 is scanned using its scanner m
 RACE_HOLD_SECS = 15.0  # limit for a race start to go from 'prepare_race()' to the staging state
 
 
+def is_c5_node(node):
+    '''Returns True if the node is (the first one) on an ESP32-C5 module'''
+    proctype_str = node.firmware_proctype_str
+    return bool(proctype_str) and is_esp32_proctype(proctype_str) and 'c5' in proctype_str.lower()
+
+
 class ScanSource:
     '''Hardware used for scanning'''
     type_name = None  # for the page
+    scan_port = None  # set if the nodes are those of a port used only for scanning
 
     def __init__(self, interface, nodes, freqs):
         self.interface = interface
@@ -86,7 +94,7 @@ class NodeSource(ScanSource):
         super().__init__(interface, [node], node_scan_frequencies())
 
     def label(self):
-        return str(self.nodes[0].index + 1)
+        return self.scan_port.label if self.scan_port else str(self.nodes[0].index + 1)
 
     def pass_freqs(self, freqs, pass_num):
         if pass_num % FILL_PASS_INTERVAL == 0:
@@ -577,6 +585,7 @@ class BandScanner:
         self._viewers = {}  # session ID of open page -> {'paused': True if paused, 'bands': bands shown, 'freq': single frequency shown (or None)}
         self._selected_node = None  # node chosen on the page (None for default)
         self._sample_mode = SAMPLE_MODES[0]
+        self._scan_port = None  # port added on the page, to use instead of the nodes of the timer
         self._thread = None
         self._source = None  # source in use
         self._source_lock = gevent.lock.RLock()
@@ -584,6 +593,7 @@ class BandScanner:
         self._stopped_flag = False  # set while server background threads are stopped
         self._last_status = None
         self._error_str = None
+        self._logged_error_str = None
 
     #
     # Hardware selection
@@ -604,11 +614,10 @@ class BandScanner:
         modules = {}
         for interface, node in self._scan_nodes():
             serial_obj = getattr(node, 'serial', None)
-            proctype_str = node.firmware_proctype_str
             if serial_obj is not None:
                 if id(serial_obj) in modules:  # (only the first node of a module has its type)
                     modules[id(serial_obj)][1].append(node)
-                elif proctype_str and is_esp32_proctype(proctype_str) and 'c5' in proctype_str.lower():
+                elif is_c5_node(node):
                     modules[id(serial_obj)] = (interface, [node])
         return list(modules.values())
 
@@ -619,6 +628,8 @@ class BandScanner:
 
     def _get_source(self):
         '''Returns the source to use now, or None if there are no usable nodes'''
+        if self._scan_port:
+            return self._get_port_source(self._scan_port)
         modules = self._c5_modules()
         if modules:
             sources = [self._c5_source_class(nodes[0])(interface, nodes) for interface, nodes in modules]
@@ -627,6 +638,18 @@ class BandScanner:
         if not use_node:
             return None
         return (MockSource if use_node.provider_type == InterfaceType.MOCK else NodeSource)(use_node.provider, use_node)
+
+    def _get_port_source(self, scan_port):
+        if not scan_port.is_usable():
+            return None
+        nodes = scan_port.nodes
+        if is_c5_node(nodes[0]):
+            source = self._c5_source_class(nodes[0])(scan_port.interface, nodes)
+        else:
+            source = NodeSource(scan_port.interface, nodes[0])
+        source.scan_port = scan_port
+        scan_port.type_name = source.type_name
+        return source
 
     def _c5_source_class(self, node):
         if self._sample_mode == 'race':
@@ -641,6 +664,8 @@ class BandScanner:
     def race_conflict(self, source):
         '''Returns True if the source can't be used because of a race in progress (or being started): it has a node
            with a frequency assigned, or is on an S32_BPill (where tuning one receiver holds up the others)'''
+        if source.scan_port:
+            return False
         race_status = self._racecontext.race.race_status
         if race_status not in (RaceStatus.STAGING, RaceStatus.RACING):
             if self._race_hold_until is None:
@@ -686,6 +711,8 @@ class BandScanner:
 
     def close_viewer(self, sid):
         self._viewers.pop(sid, None)  # (scanning ends if it was the last one)
+        if not self._thread:
+            self._close_unused_port()
 
     def select_node(self, node_index):
         '''Selects the node to scan with (None for the default)'''
@@ -693,6 +720,57 @@ class BandScanner:
         self._selected_node = nodes[node_index] if isinstance(node_index, int) and 0 <= node_index < len(nodes) else None
         self._error_str = None
         self.emit_status()
+
+    def set_port(self, port):
+        '''Selects a serial port to scan with, whose node is then used only for this (None for the nodes of the timer);
+           raises IOError if there is no node on it, and then goes back to what was used before'''
+        from scan_port import ScanPort
+        previous = self._scan_port
+        if port and previous and previous.is_usable() and SerialPortInfo._norm_key(previous.port) == SerialPortInfo._norm_key(port):
+            return
+        if not port:
+            self._change_port(None)
+            return
+        scan_port = ScanPort(port)
+        with scan_port.lock:  # (so that the scanning thread doesn't try to open it too)
+            self._change_port(scan_port)
+            try:
+                self._open_port(scan_port)
+            except IOError:
+                if self._scan_port is scan_port:
+                    self._change_port(ScanPort(previous.port) if previous else None)
+                raise
+
+    def _change_port(self, scan_port):
+        previous, self._scan_port = self._scan_port, scan_port
+        self._error_str = None
+        if previous:
+            if self._source and self._source.scan_port is previous:
+                self._release()
+        self.emit_status()
+        if previous:
+            with previous.lock:  # (waits if the port is being opened)
+                previous.close()
+
+    def _open_port(self, scan_port):
+        '''Opens the port if needed (after waiting if that is being done already)'''
+        with scan_port.lock:
+            if scan_port is self._scan_port and not scan_port.is_usable():
+                scan_port.open()
+                if scan_port is not self._scan_port:
+                    scan_port.close()  # another one was selected meanwhile
+        self._close_unused_port()
+
+    def _close_unused_port(self):
+        '''Closes the added port if no page is open; it stays selected'''
+        if self._scan_port and (self._stopped_flag or not self._viewers):
+            self._scan_port.close()
+
+    def release_ports(self, ports):
+        '''To be called when the given serial ports are about to be opened for another use'''
+        if self._scan_port and SerialPortInfo._norm_key(self._scan_port.port) in [SerialPortInfo._norm_key(port) for port in ports]:
+            logger.info("Serial port '{}' is no longer used by band scanner".format(self._scan_port.port))
+            self._change_port(None)
 
     def set_sample_mode(self, mode):
         '''Sets how an ESP32-C5 is scanned: one of SAMPLE_MODES'''
@@ -711,14 +789,21 @@ class BandScanner:
     def get_status(self):
         source = self._source if self._source and self._is_selected(self._source) else self._get_source()
         status = {'state': 'scanning', 'type': None, 'source': None, 'nodes': [], 'mock_only': False, 'selected': None, 'freqs': [], 'error': None,
-                  'sample_mode': self._sample_mode}
+                  'sample_mode': self._sample_mode, 'port': self._scan_port.port if self._scan_port else None}
+        if not source and self._scan_port:  # not open (yet), or its connection was lost
+            status['type'] = self._scan_port.type_name
+            status['source'] = self._scan_port.label
+            status['freqs'] = local_scan_frequencies()[status['type']]
+            status['state'] = 'error' if self._error_str else 'connecting' if self._active() else 'paused'
+            status['error'] = self._error_str
+            return status
         if not source:
             status['state'] = 'no_nodes'
             return status
         status['type'] = source.type_name
         status['source'] = source.label()
         status['freqs'] = labeled_frequencies(source.freqs)
-        if source.type_name == 'node':
+        if source.type_name == 'node' and not source.scan_port:
             status['selected'] = source.nodes[0].index
             status['nodes'] = [[node.index, node.frequency or 0] for _, node in self._scan_nodes()]
             status['mock_only'] = all(node.provider_type == InterfaceType.MOCK for node in self._racecontext.interface.nodes)
@@ -749,6 +834,9 @@ class BandScanner:
     def _is_selected(self, source):
         '''Returns False if other hardware (or sample mode) is to be used: a different node or mode was selected on the
            page, or an ESP32-C5 was connected'''
+        if self._scan_port or source.scan_port:
+            return source.scan_port is self._scan_port and \
+                   (source.type_name != 'esp32' or type(source) is self._c5_source_class(source.nodes[0]))
         if source.type_name == 'esp32':
             return type(source) is self._c5_source_class(source.nodes[0])
         return (not self._c5_modules() and \
@@ -756,7 +844,7 @@ class BandScanner:
 
     def _usable(self, source):
         '''Returns True if scanning with the source is to go on'''
-        nodes = self._racecontext.interface.nodes
+        nodes = source.scan_port.nodes if source.scan_port else self._racecontext.interface.nodes
         return self._active() and source is self._source and \
                all(any(node is other for other in nodes) and not self._port_lost(node) for node in source.nodes) and \
                self._is_selected(source) and not self.race_conflict(source)
@@ -767,6 +855,8 @@ class BandScanner:
             while self._active():
                 source = None
                 try:
+                    if self._scan_port and not self._scan_port.is_usable():
+                        self._reopen_port(self._scan_port)
                     with self._source_lock:
                         source = self._get_source()
                         if source and self._active() and not self.race_conflict(source):
@@ -781,7 +871,9 @@ class BandScanner:
                         gevent.sleep(RETRY_SECS)
                 except Exception as ex:
                     if isinstance(ex, IOError):
-                        logger.warning("Error in band scanner: {}".format(ex))
+                        if str(ex) != self._logged_error_str:  # (not again on each retry)
+                            logger.warning("Error in band scanner: {}".format(ex))
+                            self._logged_error_str = str(ex)
                     else:
                         logger.exception("Error in band scanner")
                     self._release()
@@ -794,8 +886,14 @@ class BandScanner:
         finally:
             self._thread = None
             logger.info("Band scanner stopped")
+            self._close_unused_port()
             self.emit_status()
             self._check_start()  # (in case a page was opened meanwhile)
+
+    def _reopen_port(self, scan_port):
+        if not SerialPortInfo.is_url_port(scan_port.port) and not SerialPortInfo.port_present(scan_port.port):
+            raise IOError("Port '{}' cannot be accessed and may need to be reconnected".format(scan_port.port))
+        self._open_port(scan_port)
 
     def _scan(self, source):
         logger.info("Band scanner using {} {}".format("ESP32-C5 module" if source.type_name == 'esp32' else "node", source.label()))
@@ -812,6 +910,7 @@ class BandScanner:
             idle_flag = True  # (there may be no frequencies that the source can use)
             for result in source.sweep(freqs) if freqs else ():
                 idle_flag = False
+                self._logged_error_str = None
                 values.update({freq: rssi for freq, rssi in result.items() if rssi is not None})
                 if not self._usable(source):
                     return
@@ -849,6 +948,7 @@ class BandScanner:
         '''Stops scanning until 'start()' is called (as for a server shutdown or node firmware update)'''
         self._stopped_flag = True
         self._release()
+        self._close_unused_port()
 
     def start(self):
         '''Allows scanning (again) after 'stop()' '''

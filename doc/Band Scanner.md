@@ -40,6 +40,8 @@ If an ESP32-C5 module is connected then it is used for scanning. Otherwise one o
 
 In "Race" sample mode there are no values for frequencies that the module does not support for race timing (such as E7 and E8 with FPVGate firmware). For the nodes of the server, the mode applies to everyone viewing the page, and is "Scanner" again after the server is restarted.
 
+If the server is running on a different computer (such as a Raspberry Pi), a USB node plugged into that computer can be used for scanning without adding it to the nodes of the timer: click on "Select Port" and then "Add Server Port", and select its port in the list. The node is used by everyone viewing the page until "Server" is selected, the port is added to the timer's nodes, or the server is restarted. It can scan during a race, but this adds traffic on the network connection to the RotorHazard server, so it should be used with caution during races.
+
 A node with no frequency assigned can scan during a race, as can an ESP32-C5 module if none of its nodes have one. The nodes on an S32_BPill board cannot scan during a race, because changing the frequency of one briefly interrupts the others. A node on the local computer is not used by the server, so it can scan at any time.
 
 The upper limit of the graph is raised if a level above 200 is received. After a peak (or any signal more than twice the background noise) goes down, the gray bar lowers over 10 seconds.

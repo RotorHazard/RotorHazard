@@ -432,12 +432,8 @@
 					$('<div>').append($('<code>').text(port.aliases[a])).appendTo(alias_cell);
 				}
 
-				var desc = [];
-				if (port.description) desc.push(port.description);
-				if (port.serial_number) desc.push('S/N ' + port.serial_number);
-				if (port.vid && port.pid) desc.push('VID:PID ' + port.vid + ':' + port.pid);
 				var desc_cell = $('<td>').appendTo(row);
-				$('<div>').text(desc.join(', ')).appendTo(desc_cell);
+				$('<div>').text(get_serial_port_desc(port)).appendTo(desc_cell);
 				var details = [];
 				if (port.manufacturer) details.push(port.manufacturer);
 				if (port.hwid) details.push(port.hwid);

@@ -1154,10 +1154,18 @@ async function requestLocalPort(select_fn, key) {
 	return true;
 }
 
+/* Returns true if the server is on a different computer than the browser: the page was not opened via 'localhost', or was
+   with a port other than the server's (as when using an SSH tunnel) */
+function isRemoteServer(server_port) {
+	return !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ||
+		Number(location.port || (location.protocol == 'https:' ? 443 : 80)) != server_port;
+}
+
 /* Shows a popup listing the local ports, similar to the 'Select Nodes' one; 'current_key' is that of the port in use
-   (empty if using the server's nodes), and 'select_fn(port, key)' is called on selection (with an empty key for the server's nodes,
-   which are only listed if 'with_server' is true) */
-function showLocalPortPopup(current_key, select_fn, with_server = true) {
+   (empty if not a local one), and 'select_fn(port, key)' is called on selection; if 'server' is given then what can be used by
+   the server is also listed: its nodes and the port in 'server.port' (if any), and 'server.select_fn(port)' is called on
+   selection of a port on the server computer (null for the server's nodes); these can be added if 'server.remote' is true */
+function showLocalPortPopup(current_key, select_fn, server = null) {
 	const USB_NAMES = {0x303A: 'ESP32', 0x2341: 'Arduino', 0x2A03: 'Arduino', 0x1A86: 'CH340', 0x0403: 'FTDI', 0x10C4: 'CP210x',
 		0x0483: 'STM32'};
 	const popup_el = $('<div class="popup serial-port-list-popup">');
@@ -1169,6 +1177,27 @@ function showLocalPortPopup(current_key, select_fn, with_server = true) {
 	function select(port, key) {
 		$.magnificPopup.close();
 		select_fn(port, key);
+	}
+	function selectServer(port) {
+		$.magnificPopup.close();
+		server.select_fn(port);
+	}
+	// shows the list of ports on the server computer, which is the same as on the Update Nodes page
+	function addServerPort() {
+		$.magnificPopup.close();
+		show_serial_port_list_popup(__('Select Port'), __('Select'), port => port.configured ? __('Configured') :
+			(isServerPort(port) && !current_key ? __('Selected') : null),
+			server.select_fn);
+	}
+	function isServerPort(port) {
+		return !!server.port && [port.device, port.recommended, ...(port.aliases || [])].includes(server.port);
+	}
+	// returns the [name, description] to show for the port in 'server.port', as in the list of ports on the server computer
+	async function getServerPortText() {
+		const msg = await Promise.race([new Promise(resolve => socket.emit('list_serial_ports', {}, resolve)),
+			new Promise(resolve => setTimeout(resolve, 3000))]);
+		const port = msg?.ports?.find(isServerPort);
+		return [port ? port.device : server.port, (port && get_serial_port_desc(port)) || __('Port on the server computer')];
 	}
 	function addRow(table, name, desc, selected, click_fn) {
 		const row = $('<tr>').appendTo(table);
@@ -1183,12 +1212,19 @@ function showLocalPortPopup(current_key, select_fn, with_server = true) {
 	}
 	async function loadList() {
 		const ports = localSerial() ? await localSerial().getPorts() : [];
+		if (server?.port) {
+			list_el.empty().append($('<p>').text(__('Loading...')));
+		}
+		const server_port_text = server?.port ? await getServerPortText() : null;
 		list_el.empty();
-		const table = $('<table class="serial-port-list-table">');
+		const table = $('<table class="serial-port-list-table scan-port-table">');
 		$('<tr>').append($('<th>').text(__('Port')), $('<th>').text(__('Description')),
 			$('<th>').append($('<span class="screen-reader-text">').text(__('Actions')))).appendTo(table);
-		if (with_server) {
-			addRow(table, __('Server'), __('Nodes used by the server'), !current_key, () => select(null, ''));
+		if (server) {
+			addRow(table, __('Server'), __('Nodes used by the server'), !current_key && !server.port, () => selectServer(null));
+			if (server.port) {
+				addRow(table, ...server_port_text, !current_key, () => selectServer(server.port));
+			}
 		}
 		ports.forEach(function (port, idx) {
 			const info = port.getInfo();
@@ -1217,6 +1253,10 @@ function showLocalPortPopup(current_key, select_fn, with_server = true) {
 		}).appendTo(buttons_el);
 		buttons_el.append(' ');
 		$('<button type="button">').text(__('Refresh')).on('click', loadList).appendTo(buttons_el);
+		buttons_el.append(' ');
+	}
+	if (server && server.remote) {
+		$('<button type="button">').text(__('Add Server Port')).on('click', addServerPort).appendTo(buttons_el);
 		buttons_el.append(' ');
 	}
 	$('<button type="button" class="cancel">').text(__('Cancel')).on('click', () => $.magnificPopup.close()).appendTo(buttons_el);

@@ -21,6 +21,11 @@
 #scan_peak { font-size: 1.2em; }
 #scan_message { margin-right: 0.5em; font-weight: bold; }
 #scan_node_select, #scan_using { margin-top: 0; }
+#scan_using { overflow-wrap: anywhere; }
+/* (long port names are wrapped, so that the other columns fit) */
+.serial-port-list-table.scan-port-table td:first-child code { white-space: normal; word-break: normal; overflow-wrap: anywhere; }
+.scan-port-table td:first-child { min-width: 5em; }
+.scan-port-table td:nth-child(2) { min-width: 4.5em; overflow-wrap: anywhere; }
 #scan_node { width: auto; margin-left: 0.5rem; }
 .control-set #scan_select_port { margin-left: 1.5rem; }
 .control-set span { margin-left: 1.125rem; display: inline-block; vertical-align: middle; white-space: nowrap; }
