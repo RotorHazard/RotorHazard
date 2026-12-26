@@ -13,7 +13,6 @@ from flask_socketio import emit
 from eventmanager import Evt
 import json
 import os
-import subprocess
 import urllib3
 import re
 from collections import OrderedDict
@@ -25,6 +24,7 @@ from Database import ProgramMethod, RoundType
 from RHRace import RacingMode, RaceStatus
 from filtermanager import Flt
 import AdminAuth
+from util import imdtabler
 from ClusterNodeSet import mask_secondary_passwords
 import logging
 
@@ -2099,30 +2099,25 @@ class RHUI():
             freq_args = freq_args[:IMDTABLER_MAX_FREQS]
         return freq_args
 
-    def emit_imdtabler_page(self, IMDTABLER_JAR_NAME, Use_imdtabler_jar_flag, **params):
-        '''Emits IMDTabler page, using current profile frequencies.'''
-        if Use_imdtabler_jar_flag:
-            try:                          # get IMDTabler version string
-                imdtabler_ver = subprocess.check_output( \
-                                    ['java', '-jar', IMDTABLER_JAR_NAME, '-v']).decode("utf-8").rstrip()
-                profile_freqs = json.loads(self._racecontext.race.profile.frequencies)
-                fi_list = list(OrderedDict.fromkeys(profile_freqs['f'][:self._racecontext.race.num_nodes]))  # remove duplicates
-                fs_list = []
-                for val in fi_list:  # convert list of integers to list of strings
-                    if val > 0:      # drop any zero entries
-                        fs_list.append(str(val))
-                self.emit_imdtabler_data(IMDTABLER_JAR_NAME, fs_list, imdtabler_ver, **params)
-            except Exception:
-                logger.exception('emit_imdtabler_page exception')
+    def get_profile_freqs(self):
+        '''Returns the current profile frequencies, without any duplicates or zero entries.'''
+        profile_freqs = json.loads(self._racecontext.race.profile.frequencies)
+        return [val for val in OrderedDict.fromkeys(profile_freqs['f'][:self._racecontext.race.num_nodes]) if val > 0]
 
-    def emit_imdtabler_data(self, IMDTABLER_JAR_NAME, fs_list, imdtabler_ver=None, **params):
+    def emit_imdtabler_page(self, **params):
+        '''Emits IMDTabler page, using current profile frequencies.'''
+        try:
+            self.emit_imdtabler_data(self.get_profile_freqs(), imdtabler.VERSION_STR, **params)
+        except Exception:
+            logger.exception('emit_imdtabler_page exception')
+
+    def emit_imdtabler_data(self, fs_list, imdtabler_ver=None, **params):
         '''Emits IMDTabler data for given frequencies.'''
         try:
             imdtabler_data = None
             fs_list = self.imdtabler_freq_args(fs_list)  # only pass through validated frequency values
-            if len(fs_list) > 2:  # if 3+ then invoke jar; get response
-                imdtabler_data = subprocess.check_output( \
-                            ['java', '-jar', IMDTABLER_JAR_NAME, '-t'] + fs_list).decode("utf-8")
+            if len(fs_list) > 2:  # if 3+ then generate table
+                imdtabler_data = imdtabler.ImdTable([int(val) for val in fs_list]).to_html()
         except Exception:
             imdtabler_data = None
             logger.exception('emit_imdtabler_data exception')
@@ -2136,19 +2131,13 @@ class RHUI():
         else:
             self._socket.emit('imdtabler_data', emit_payload)
 
-    def emit_imdtabler_rating(self, IMDTABLER_JAR_NAME):
+    def emit_imdtabler_rating(self):
         '''Emits IMDTabler rating for current profile frequencies.'''
         try:
-            profile_freqs = json.loads(self._racecontext.race.profile.frequencies)
             imd_val = None
-            fi_list = list(OrderedDict.fromkeys(profile_freqs['f'][:self._racecontext.race.num_nodes]))  # remove duplicates
-            fs_list = []
-            for val in fi_list:  # convert list of integers to list of strings
-                if val > 0:      # drop any zero entries
-                    fs_list.append(str(val))
-            if len(fs_list) > 2:
-                imd_val = subprocess.check_output(  # invoke jar; get response
-                            ['java', '-jar', IMDTABLER_JAR_NAME, '-r'] + fs_list).decode("utf-8").rstrip()
+            freqs = self.get_profile_freqs()
+            if len(freqs) > 2:
+                imd_val = str(imdtabler.ImdTable(freqs).get_rating())  # (page needs a string, so that zero is shown)
         except Exception:
             imd_val = None
             logger.exception('emit_imdtabler_rating exception')

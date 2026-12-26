@@ -478,23 +478,6 @@ if [ -f "/boot/firmware/cmdline.txt" ] && ! grep -qF 'spidev.bufsiz' /boot/firmw
 
 An alternative to the above methods is to use an LED Controller module, which may be connected to a USB port on any computer that is running the RotorHazard Server. See the [LED Controller repository](https://github.com/RotorHazard/LEDCtrlr) for details on how to wire and program an Arduino board as an LED controller.
 
-### Java Support
-Java enables the calculating of IMD scores, which is helpful for selecting frequency sets with less interference between VTXs. To determine if Java is installed, run the following command:
-```
-java -version
-```
-If the response is "command not found" then Java needs to be installed.
-
-For the Raspberry Pi 3 or newer, use the following command:
-```
-sudo apt install default-jdk-headless
-```
-
-For the Raspberry Pi Zero (or an older-model Pi), use this command:
-```
-sudo apt install openjdk-8-jdk-headless
-```
-
 ----------------------------------------------------------------------------
 
 <a id="update"></a>
