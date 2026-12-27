@@ -2260,6 +2260,9 @@
 		$(document).on('keydown', function(e) {
 			switch (e.key) {
 				case " ":
+					if (document.getElementById('marshal-dialog').open) {
+						return;
+					}
 					if ( this !== event.target && event.target.id !== "set_current_heat"
 						&& event.target.id !== "set_race_format"
 						&& ( /textarea|select/i.test( event.target.nodeName )
@@ -2718,18 +2721,14 @@
 		$(document).on('keyup', function(e) {
 			// keyboard shortcuts
 			if (document.getElementById('marshal-dialog').open) {
+				if ($(e.target).is('input, textarea, select')) {
+					return;
+				}
 				switch (e.key) {
 					case 'Delete':
-					case 'x':
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// delete current lap toggle: z
-							$('#m-laps tr.lap-highlighted button').trigger('click');
-						}
-						break;
 					case 'Insert':
 					case 'x':
 						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// delete current lap toggle: z
 							$('#m-laps tr.lap-highlighted button').trigger('click');
 						}
 						break;
