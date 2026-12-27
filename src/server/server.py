@@ -246,6 +246,7 @@ EventActionsObj = None
 LedStripObj = None
 Server_ipaddress_str = None
 ShutdownButtonInputHandler = None
+WinExitHandlerObj = None
 Server_secondary_mode = None
 HardwareHelpers = {}
 
@@ -4228,6 +4229,25 @@ def kill_server_via_signal(signum, frame):
     '''Shutdown this server via signal (like Ctrl-C or process terminate).'''
     gevent.spawn(do_kill_server_via_signal, signum, frame)
 
+def kill_server_via_windows(reason_str):
+    '''Shutdown this server because Windows is about to end it.'''
+    try:
+        logger.info("Killing RotorHazard server ({})".format(reason_str))
+        stop_background_threads()
+        SOCKET_IO.stop()   # shut down flask http server
+    except Exception as ex:
+        print("Exception during 'kill_server_via_windows': {}".format(ex))
+        sys.exit(1)
+
+def start_windows_exit_handler():
+    global WinExitHandlerObj
+    try:
+        from util.win_exit_handler import WinExitHandler
+        WinExitHandlerObj = WinExitHandler(kill_server_via_windows)
+        WinExitHandlerObj.start()
+    except Exception:
+        logger.exception("Error setting up Windows exit handler")
+
 def heartbeat_thread_function():
     '''Emits current rssi data, etc'''
     gevent.sleep(0.010)  # allow time for connection handshake to terminate before emitting data
@@ -5327,7 +5347,8 @@ def start(port_val=RaceContext.serverconfig.get_item('GENERAL', 'HTTP_PORT'), ar
     logger.info("Logged message counts:  " + log.get_log_level_counts_str())
     stop_background_threads()
     log.wait_for_queue_empty()
-    gevent.sleep(2)  # allow system shutdown command to run before program exit
+    if not (WinExitHandlerObj and WinExitHandlerObj.ending_flag):  # (time is limited if Windows is ending the server)
+        gevent.sleep(2)  # allow system shutdown command to run before program exit
     log.close_logging()
 
     if SERVER_PROCESS_RESTART_FLAG:
@@ -5792,4 +5813,6 @@ if __name__ == '__main__':
     rh_program_initialize()
     signal.signal(signal.SIGINT, kill_server_via_signal)   # handle Ctrl-C signal
     signal.signal(signal.SIGTERM, kill_server_via_signal)  # handle kill-process signal
+    if sys.platform == 'win32':
+        start_windows_exit_handler()  # handle sign-out, system shutdown and console-window close
     start(argv_arr=sys.argv)
