@@ -45,6 +45,7 @@ class RHData():
         self._DB_FILE_NAME = DB_FILE_NAME
         self._DB_BKP_DIR_NAME = DB_BKP_DIR_NAME
         self._has_deleted_races = None  # whether deleted races are kept; None until checked
+        self.race_reset_count = 0
         self._filters = RaceContext.filters
 
     def __(self, *args, **kwargs):
@@ -3715,6 +3716,7 @@ class RHData():
 
         # cache rebuild
         logger.debug('Building Race {} (Heat {} Round {}) results'.format(race.id, race.heat_id, race.round_id))
+        reset_count = self.race_reset_count
         build = Results.build_leaderboard_race(self._racecontext, heat_id=race.heat_id, round_id=race.round_id)
 
         # calc race points
@@ -3731,6 +3733,8 @@ class RHData():
                 build = self._racecontext.race_points_manager.assign(method_type, build, settings)
                 build['meta']['primary_points'] = True
 
+        if reset_count != self.race_reset_count:
+            return None  # Never write results back to a cleared race.
         self.set_results_savedRaceMeta(race, token, build)
         return build
 
@@ -4039,6 +4043,9 @@ class RHData():
         for heat in self.get_heats():
             heat.active = True
         self.commit()
+        self.race_reset_count += 1
+        if self._racecontext.pagecache:
+            self._racecontext.pagecache.set_valid(False)
         self._has_deleted_races = False
         self.reset_pilot_used_frequencies()
         self.reset_heat_plans()

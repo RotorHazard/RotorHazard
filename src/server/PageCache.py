@@ -10,6 +10,7 @@ if new data becomes available during the build process.
 
 import logging
 from time import monotonic
+from sqlalchemy.exc import NoResultFound
 from eventmanager import Evt
 import RHUtils
 import gevent
@@ -87,14 +88,29 @@ class PageCache:
                     break
         self._inUpdateCacheFlag = True
         try:
-            uc_result = self._do_update_cache()
+            # A reset can remove races while this greenlet is assembling results.
+            # Finish the retry before letting waiting readers use the cache.
+            rhdata = self._racecontext.rhdata
+            while True:
+                reset_count = rhdata.race_reset_count
+                try:
+                    uc_result = self._do_update_cache(reset_count)
+                except NoResultFound:
+                    # Only retry a missing row if races were cleared during this build.
+                    if reset_count == rhdata.race_reset_count:
+                        raise
+                else:
+                    if reset_count == rhdata.race_reset_count:
+                        break
+                self.set_buildToken(False)
+                rhdata.rollback()
         finally:
             self._inUpdateCacheFlag = False
         if logger.getEffectiveLevel() <= logging.DEBUG:  # if DEBUG msgs actually being logged
             logger.debug("Exiting 'update_cache()'{}".format(dbg_trace_str))
         return uc_result
 
-    def _do_update_cache(self):
+    def _do_update_cache(self, reset_count):
         '''Builds any invalid atomic result caches and creates final output'''
         timing = {
             'start': monotonic()
@@ -234,6 +250,9 @@ class PageCache:
                 'event_leaderboard': results,
                 'consecutives_count': self._racecontext.rhdata.get_optionInt('consecutivesCount', 3)
             }
+
+            if reset_count != self._racecontext.rhdata.race_reset_count:
+                return False
 
             self.set_cache(payload)
             self.set_buildToken(False)
