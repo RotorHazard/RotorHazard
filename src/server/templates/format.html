@@ -749,7 +749,7 @@
 					for (var j in rotorhazard.raceclass_rank_methods) {
 						$(document.createElement('option'))
 							.prop('value', rotorhazard.raceclass_rank_methods[j].name)
-							.text(rotorhazard.raceclass_rank_methods[j].label)
+							.text(__(rotorhazard.raceclass_rank_methods[j].label))
 							.appendTo(field_select);
 					}
 					field_select
