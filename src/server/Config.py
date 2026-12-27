@@ -78,6 +78,7 @@ class Config:
         self.config['GENERAL']['DEF_NODE_FWUPDATE_URL'] = ''
         self.config['GENERAL']['SHUTDOWN_BUTTON_GPIOPIN'] = 18
         self.config['GENERAL']['SHUTDOWN_BUTTON_DELAYMS'] = 2500
+        self.config['GENERAL']['SHOW_SHUTDOWN_BUTTONS'] = None  # None for system default
         self.config['GENERAL']['DB_AUTOBKP_NUM_KEEP'] = 30
         self.config['GENERAL']['SYNC_LEADTIME_SECS'] = 0.9  # lead time for race stage/start signals
         self.config['GENERAL']['AUDIO_SINGLE_TAB'] = True  # play audio only in each machine's most recently viewed tab

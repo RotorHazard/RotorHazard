@@ -521,6 +521,15 @@
 			</li>
 			<li>
 				<div class="label-block">
+					<label for="set-show-shutdown-buttons">{{ __('Show Shutdown/Reboot buttons') }}</label>
+				</div>
+				<select id="set-show-shutdown-buttons" class="set-config" data-section="GENERAL" data-key="SHOW_SHUTDOWN_BUTTONS" data-type="boolean">
+					<option value="true" {{'selected' if show_shutdown_buttons}}>{{ __('True') }}</option>
+					<option value="false" {{'selected' if not show_shutdown_buttons}}>{{ __('False') }}</option>
+				</select>
+			</li>
+			<li>
+				<div class="label-block">
 					<label for="set-node-update-url">{{ __('Node Update URL Override') }}</label>
 				</div>
 				<input type="text" id="set-node-update-url" class="set-config" data-section="GENERAL" data-key="DEF_NODE_FWUPDATE_URL" value="{{ getConfig('GENERAL', 'DEF_NODE_FWUPDATE_URL') }}">

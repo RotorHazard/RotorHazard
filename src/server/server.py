@@ -196,6 +196,7 @@ import util.esp32flasher as esp32flasher
 from util.esp32_fwupd import Esp32Fwupd, FWUPD_TYPE_ESP32, ESP32_PORT_WAIT_SECS
 import util.node_modules as node_modules
 import util.SerialPortInfo as SerialPortInfo
+import util.system_power as system_power
 from interface_mapper import InterfaceMapper, InterfaceType
 
 # Events manager
@@ -672,7 +673,7 @@ def render_settings():
                            show_select_nodes=(len(RaceContext.interface.nodes) <= 0 and \
                                               (RaceContext.rhui.is_ui_message_set('node-port') or \
                                                not RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS'))),
-                           is_raspberry_pi=RHUtils.is_sys_raspberry_pi())
+                           show_shutdown_buttons=system_power.is_buttons_shown(RaceContext.serverconfig))
 
 @APP.route('/advanced-settings')
 @requires_auth
@@ -684,6 +685,7 @@ def render_advanced_settings():
                            getOption=RaceContext.rhdata.get_option,
                            getConfig=RaceContext.serverconfig.get_item,
                            mockSignals=MockSignal.get_signals(),
+                           show_shutdown_buttons=system_power.is_buttons_shown(RaceContext.serverconfig),
                            nodeModules=[module.summary() for module in \
                                         node_modules.find_node_modules(RaceContext.interface.get_rh_interface())],
                            __=__,
@@ -2385,7 +2387,8 @@ def on_generate_heats_v2(data):
 @requires_socketio_auth
 @catchLogExceptionsWrapper
 def on_shutdown_pi(*args):
-    '''Shutdown the raspberry pi.'''
+    '''Shutdown the system.'''
+    system_cmd = system_power.get_command(RaceContext.serverconfig)
     if  RaceContext.interface.send_shutdown_started_message():
         gevent.sleep(0.25)  # give shutdown-started message a chance to transmit to node
     if RaceContext.cluster:
@@ -2396,20 +2399,21 @@ def on_shutdown_pi(*args):
     stop_background_threads()
     gevent.sleep(0.5)
     gevent.spawn(SOCKET_IO.stop)  # shut down flask http server
-    if RHUtils.is_sys_raspberry_pi():
+    if system_cmd:
         gevent.sleep(0.1)
-        logger.debug("Executing system command:  sudo shutdown now")
+        logger.debug("Executing system command:  {}".format(system_cmd))
         log.wait_for_queue_empty()
         log.close_logging()
-        os.system("sudo shutdown now")
+        os.system(system_cmd)
     else:
-        logger.warning("Not executing system shutdown command because not RPi")
+        logger.warning("Not executing system shutdown command because not enabled on this system")
 
 @SOCKET_IO.on('reboot_pi')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
 def on_reboot_pi(*args):
-    '''Reboot the raspberry pi.'''
+    '''Reboot the system.'''
+    system_cmd = system_power.get_command(RaceContext.serverconfig, True)
     if RaceContext.cluster:
         RaceContext.cluster.emit('reboot_pi')
     RaceContext.rhui.emit_priority_message(__('Server is rebooting.'), True, caller='shutdown')
@@ -2418,14 +2422,14 @@ def on_reboot_pi(*args):
     stop_background_threads()
     gevent.sleep(0.5)
     gevent.spawn(SOCKET_IO.stop)  # shut down flask http server
-    if RHUtils.is_sys_raspberry_pi():
+    if system_cmd:
         gevent.sleep(0.1)
-        logger.debug("Executing system command:  sudo reboot now")
+        logger.debug("Executing system command:  {}".format(system_cmd))
         log.wait_for_queue_empty()
         log.close_logging()
-        os.system("sudo reboot now")
+        os.system(system_cmd)
     else:
-        logger.warning("Not executing system reboot command because not RPi")
+        logger.warning("Not executing system reboot command because not enabled on this system")
 
 @SOCKET_IO.on('restart_server')
 @requires_socketio_auth
@@ -5261,6 +5265,10 @@ def load_plugin(plugin):
 def start(port_val=RaceContext.serverconfig.get_item('GENERAL', 'HTTP_PORT'), argv_arr=None):
     if RaceContext.serverconfig.clean_config():
         RaceContext.serverconfig.save_config()
+    # enable shutdown/reboot buttons if requested by launcher and option was not set by user
+    if os.environ.get('RH_SHOW_SHUTDOWN_BUTTONS') == '1' and \
+                    RaceContext.serverconfig.get_item('GENERAL', 'SHOW_SHUTDOWN_BUTTONS') is None:
+        RaceContext.serverconfig.set_item('GENERAL', 'SHOW_SHUTDOWN_BUTTONS', True)
     with RaceContext.rhdata.get_db_session_handle():  # make sure DB session/connection is cleaned up
         if not RaceContext.serverconfig.get_item('SECRETS', 'SECRET_KEY'):
             new_key = RHUtils.generateSecretKeyStr()
