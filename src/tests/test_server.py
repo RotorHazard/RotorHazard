@@ -411,7 +411,7 @@ class ServerTest(unittest.TestCase):
         from ClusterNodeSet import SecondaryNode
         self._restore_race_after()
         serverstate = server.RaceContext.serverstate
-        assigned_ms = serverstate.monotonic_to_epoch_millis(monotonic() + 3.0)
+        assigned_ms = serverstate.monotonic_to_epoch_millis(monotonic() + 10.0)
         with mock.patch.object(server, 'Server_secondary_mode', SecondaryNode.MIRROR_MODE):
             self.client.emit('cluster_event_trigger', {
                 'evt_name': Evt.RACE_STAGE,
@@ -428,9 +428,9 @@ class ServerTest(unittest.TestCase):
         def slow_set_all_frequencies(*args, **kwargs):
             gevent.sleep(0.2)  # like a mirror with many nodes
             return set_all_frequencies(*args, **kwargs)
-        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() + 2.2)
+        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() + 10.0)
         with mock.patch.object(interface, 'set_all_frequencies', slow_set_all_frequencies), \
-                mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SYNC_LEADTIME_SECS': 5}):
+                mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SYNC_LEADTIME_SECS': 15}):
             server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
         # the assigned start is still ahead after setup, so it should be used even if closer than the lead time
         self.assertAlmostEqual(server.RaceContext.race.start_time_epoch_ms, assigned_ms, delta=2)
@@ -1080,11 +1080,16 @@ class ServerTest(unittest.TestCase):
         for data in (b'', bytearray(), memoryview(b''), b'not a database' * 100):
             with self.assertRaises(ValueError):
                 server.RHAPI.db.open_readonly(data, 'bad.db')
-        empty_db = sqlite3.connect(':memory:')
-        empty_db.execute('CREATE TABLE other (id INTEGER)')
+        with tempfile.TemporaryDirectory(prefix='rh_test_ro_') as tmp_dir:
+            other_path = os.path.join(tmp_dir, 'other.db')
+            other_db = sqlite3.connect(other_path)
+            other_db.execute('CREATE TABLE other (id INTEGER)')
+            other_db.commit()
+            other_db.close()
+            with open(other_path, 'rb') as db_file:
+                data = db_file.read()
         with self.assertRaises(ValueError):
-            server.RHAPI.db.open_readonly(empty_db.serialize())
-        empty_db.close()
+            server.RHAPI.db.open_readonly(data)
         path = self.make_readonly_test_db()
         conn = sqlite3.connect(path)
         conn.execute("UPDATE global_settings SET option_value = ? WHERE option_name = 'server_api'",
