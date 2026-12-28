@@ -26,10 +26,12 @@ class Language():
             errors = []
             for lang_id, file_path in self._list_translation_files(self._translations_dir):
                 try:
-                    with io.open(file_path, 'r', encoding="utf8") as f:
+                    with io.open(file_path, 'r', encoding="utf-8-sig") as f:  # accepts files with or without a byte-order mark
                         lang = json.load(f)
                     if not isinstance(lang, dict) or not isinstance(lang.get('values'), dict):
                         raise ValueError("missing 'values' object")
+                    if not lang.get('name'):
+                        lang['name'] = lang_id  # show language id if no name given
                     self._Languages[lang_id] = lang
                 except (IOError, ValueError) as ex:
                     errors.append("{} ({})".format(os.path.basename(file_path), ex))

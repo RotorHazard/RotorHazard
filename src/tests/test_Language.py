@@ -68,6 +68,23 @@ class LanguageTest(unittest.TestCase):
 
         self.assertEqual(list(language.getAllLanguages()), ['de'])
 
+    def test_missing_name_uses_language_id(self):
+        write_json(os.path.join(self.program_dir, 'translations', 'de.json'),
+                   {'name': 'Deutsch', 'values': {'Save': 'Speichern'}})
+        write_json(os.path.join(self.program_dir, 'translations', 'xx.json'), {'values': {'Save': 'X'}})
+        language = self.make_language()
+
+        self.assertEqual(language.getLanguages(),
+                         [{'id': 'de', 'name': 'Deutsch'}, {'id': 'xx', 'name': 'xx'}])
+
+    def test_file_with_byte_order_mark(self):
+        path = os.path.join(self.program_dir, 'translations', 'de.json')
+        os.makedirs(os.path.dirname(path))
+        with io.open(path, 'w', encoding='utf-8-sig') as f:
+            json.dump({'name': 'Deutsch', 'values': {'Save': 'Speichern'}}, f)
+        self.config.lang = 'de'
+        self.assertEqual(self.make_language().__('Save'), 'Speichern')
+
     def test_missing_directory_uses_defaults(self):
         language = self.make_language()
         self.config.lang = 'de'
