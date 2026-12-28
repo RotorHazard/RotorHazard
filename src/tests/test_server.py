@@ -1308,6 +1308,46 @@ class ServerTest(unittest.TestCase):
     def replies(self, event):
         return [resp['args'][0] for resp in self.client.get_received() if resp['name'] == event]
 
+    def save_race_for_results(self):
+        self.auto_adjust_heat()
+        server.RaceContext.race.stage(immediate=True)
+        server.RHAPI.race.stop()
+        server.RHAPI.race.save()
+        self.addCleanup(server.RHAPI.db.races_clear)
+        self.assertTrue(server.RHAPI.eventresults.results['heats'])
+
+    def test_clear_races_invalidates_results(self):
+        self.save_race_for_results()
+        server.RHAPI.db.races_clear()
+        self.assertEqual(server.RHAPI.eventresults.results['heats'], {})
+
+    def check_clear_during_results_build(self, method):
+        self.save_race_for_results()
+        rhdata = server.RaceContext.rhdata
+        with rhdata.get_db_session_handle():
+            rhdata.clear_results_savedRaceMeta(rhdata.get_savedRaceMetas()[0])
+        server.RaceContext.pagecache.set_valid(False)
+        original = getattr(rhdata, method)
+
+        def clear_once(*args, **kwargs):
+            if rhdata.get_savedRaceMetas():
+                gevent.spawn(server.RHAPI.db.races_clear).get(timeout=5)
+            return original(*args, **kwargs)
+
+        with mock.patch.object(rhdata, method, clear_once):
+            self.assertEqual(server.RHAPI.eventresults.results['heats'], {})
+        self.assertEqual(server.RHAPI.db.races, [])
+        self.assertEqual(server.RHAPI.eventresults.results['heats'], {})
+
+    def test_clear_races_during_lap_read(self):
+        self.check_clear_during_results_build('get_savedRaceLaps_by_savedPilotRace')
+
+    def test_clear_races_before_leaderboard_lookup(self):
+        self.check_clear_during_results_build('get_savedRaceMeta_by_heat_round')
+
+    def test_clear_races_after_rounds_assembled(self):
+        self.check_clear_during_results_build('get_results_event')
+
     def test_pilotrun_auto_adjust(self):
         self.auto_adjust_heat()
         server.RaceContext.race.stage(immediate=True)
