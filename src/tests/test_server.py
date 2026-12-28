@@ -77,6 +77,25 @@ class ServerTest(unittest.TestCase):
     def test_sensors(self):
         self.assertTrue(any(s.name == 'TestSensor' for s in server.RaceContext.sensors))
 
+    def test_all_languages(self):
+        config = server.RaceContext.serverconfig
+        saved_lang = config.get_item('UI', 'currentLanguage')
+        all_ids = set(server.RaceContext.language.getAllLanguages())
+        try:
+            for timer_lang, request, expected in (
+                    ('de', {}, all_ids),
+                    ('', {'voice_language': 'match-timer'}, set()),
+                    ('de', {'voice_language': 'match-timer'}, {'de'}),
+                    ('de', {'voice_language': ''}, {'de'}),
+                    ('de', {'voice_language': 'it'}, {'de', 'it'}),
+                    ('', {'voice_language': 'it'}, {'it'})):
+                config.set_item('UI', 'currentLanguage', timer_lang)
+                self.client.emit('load_data', dict(request, load_types=['all_languages']))
+                resp = self.get_response('all_languages')
+                self.assertEqual(set(resp['languages']), expected)
+        finally:
+            config.set_item('UI', 'currentLanguage', saved_lang)
+
     def test_add_pilot(self):
         self.client.emit('load_data', {'load_types': ['pilot_data']})
         resp = self.get_response('pilot_data')

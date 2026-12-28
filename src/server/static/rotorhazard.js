@@ -1337,6 +1337,10 @@ var rotorhazard = {
 		}
 		return false;
 	},
+	loadVoiceStrings: function() {
+		// request language strings for the selected voice language
+		socket.emit('load_data', {'load_types': ['all_languages'], 'voice_language': rotorhazard.voice_string_language});
+	},
 	importAudioSettingsDataStr: function(dataStr) {
 		try {
 			if (dataStr) {
@@ -1362,6 +1366,7 @@ var rotorhazard = {
 					}
 				}
 				rotorhazard.saveData();
+				rotorhazard.loadVoiceStrings();
 				return true;
 			}
 		} catch(ex) {
@@ -2414,7 +2419,7 @@ jQuery(document).ready(function($){
 			} else {
 				rotorhazard.server_instance_token = msg.server_instance_token;
 				if (typeof(data_dependencies) != "undefined") {
-					socket.emit('load_data', {'load_types': data_dependencies});
+					socket.emit('load_data', {'load_types': data_dependencies, 'voice_language': rotorhazard.voice_string_language});
 				}
 			}
 		}
@@ -2426,7 +2431,7 @@ jQuery(document).ready(function($){
 
 	// store language strings
 	socket.on('all_languages', function (msg) {
-		rotorhazard.language_strings = msg.languages;
+		Object.assign(rotorhazard.language_strings, msg.languages);
 	});
 });
 }

@@ -1200,6 +1200,7 @@
 		$('#set_voice_string_language').change(function (event) {
 			rotorhazard.voice_string_language = $(this).val();
 			rotorhazard.saveData();
+			rotorhazard.loadVoiceStrings();
 		});
 
 		$('#voice_callsign').change(function (event) {

@@ -1135,7 +1135,10 @@ def on_load_data(data):
         elif load_type == 'language':
             RaceContext.rhui.emit_language(nobroadcast=True)
         elif load_type == 'all_languages':
-            RaceContext.rhui.emit_all_languages(nobroadcast=True)
+            if 'voice_language' in data:  # send only the languages needed by the page
+                RaceContext.rhui.emit_all_languages(nobroadcast=True, voice_language=data['voice_language'])
+            else:
+                RaceContext.rhui.emit_all_languages(nobroadcast=True)
         elif load_type == 'led_effect_setup':
             emit_led_effect_setup()
         elif load_type == 'led_effects':

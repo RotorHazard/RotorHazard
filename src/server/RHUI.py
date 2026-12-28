@@ -985,9 +985,13 @@ class RHUI():
             self._socket.emit('language', emit_payload)
 
     def emit_all_languages(self, **params):
-        '''Emits full language dictionary.'''
+        '''Emits language dictionaries; if 'voice_language' given then only the timer and voice languages.'''
+        languages = self._racecontext.language.getAllLanguages()
+        if 'voice_language' in params:
+            needed = (self._racecontext.serverconfig.get_item('UI', 'currentLanguage'), params['voice_language'])
+            languages = {lang_id: lang for lang_id, lang in languages.items() if lang_id in needed}
         emit_payload = {
-                'languages': self._racecontext.language.getAllLanguages()
+                'languages': languages
             }
         if ('nobroadcast' in params):
             emit('all_languages', emit_payload)
