@@ -492,6 +492,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([rec.levelname for rec in logs.records], ['WARNING', 'WARNING'])
         msg = rhui.get_ui_server_messages_str()
         self.assertIn('Ports COM98, socket://10.0.0.5:2217 cannot be accessed and may need to be reconnected', msg)
+        self.assertIn('data-ports="[&quot;COM98&quot;, &quot;socket://10.0.0.5:2217&quot;]">Remove Ports</a>', msg)
         self.assertFalse(rhui.is_ui_message_set('errors-logged'))
         # message goes away once all ports are present
         self.assertEqual(self._check_missing_ports(['COM98'], ['COM98']), [])
@@ -517,8 +518,16 @@ class ServerTest(unittest.TestCase):
             self._check_missing_ports(['COM98'], [])
             self.assertIn('Port COM98 cannot be accessed and may need to be reconnected, or you may add nodes using the ' \
                           '<a href="#" class="select-nodes-link">Select Nodes</a> function', rhui.get_ui_server_messages_str())
+            self.assertNotIn('remove-ports-link', rhui.get_ui_server_messages_str())
         self._check_missing_ports(['COM98'], [])  # (there are other nodes)
         self.assertNotIn('select-nodes-link', rhui.get_ui_server_messages_str())
+        self.assertIn('Port COM98 cannot be accessed and may need to be reconnected, or you can <a ', rhui.get_ui_server_messages_str())
+        self.assertIn('>Remove Port</a>', rhui.get_ui_server_messages_str())
+        # 'Select Nodes' link if all nodes are on missing ports
+        with mock.patch.object(type(server.RaceContext.interface), 'nodes', [mock.Mock(serial=mock.Mock(port='COM98'))]):
+            self._check_missing_ports(['COM98'], [])
+        self.assertNotIn('remove-ports-link', rhui.get_ui_server_messages_str())
+        self.assertIn('select-nodes-link', rhui.get_ui_server_messages_str())
 
     def test_failed_port_not_reported_missing(self):
         import util.SerialPortInfo as SerialPortInfo
@@ -548,6 +557,45 @@ class ServerTest(unittest.TestCase):
             result['failed'] = []
             self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM97'], 'add_flag': True})
             self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), ['COM98', 'COM97'])
+
+    def test_added_port_selected_for_fwupd(self):
+        self.addCleanup(server.clearFwupdSelection)
+        def make_node(port, proctype):
+            serial_obj = mock.Mock(port=port)
+            serial_obj.name = port
+            return mock.Mock(serial=serial_obj, firmware_proctype_str=proctype, firmware_version_str='1.0')
+        nodes = [make_node('COM95', 'STM32F1'), make_node('COM96', 'Widscan58'), make_node('COM97', 'ATmega328')]
+        intf = mock.Mock(nodes=nodes, info_node_obj=None, fwupd_serial_obj=nodes[0].serial)
+        intf.set_fwupd_serial_obj.side_effect = lambda obj: setattr(intf, 'fwupd_serial_obj', obj)
+        result = {'restart': False, 'attempted': [], 'failed': []}
+        with mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SERIAL_PORTS': ['COM94', 'COM95']}), \
+                mock.patch.object(server, 'apply_serial_ports_change', return_value=result), \
+                mock.patch.object(server.RaceContext.interface, 'get_rh_interface', return_value=intf), \
+                mock.patch.object(server.RaceContext.interface, 'get_fwupd_serial_name', side_effect=lambda: intf.fwupd_serial_obj.name):
+            def add(port, failed=False):
+                result.update({'attempted': [port], 'failed': [port] if failed else []})
+                self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': [port], 'add_flag': True})
+                return intf.fwupd_serial_obj.name
+            self.assertEqual(add('COM98', True), 'COM95')
+            self.assertEqual(add('COM96'), 'COM96')
+            self.assertEqual(server.getFwupdSelection()['type'], server.FWUPD_TYPE_ESP32)
+            self.assertEqual(add('COM97'), 'COM96')  # (not a board that can be flash-updated)
+            # port added via Advanced Settings (all ports are given)
+            result.update({'attempted': ['COM95'], 'failed': []})
+            self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM94', 'COM96', 'COM95']})
+            self.assertEqual(intf.fwupd_serial_obj.name, 'COM95')
+            self.assertEqual(server.getFwupdSelection()['type'], server.FWUPD_TYPE_S32BPILL)
+            # other configured ports are kept when the added node is updated
+            server.configureFwupdPortIfNone('COM95')
+            self.assertIn('COM94', server.RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS'))
+
+    def test_remove_serial_port_keeps_others(self):
+        config = server.RaceContext.serverconfig
+        result = {'restart': False, 'attempted': [], 'failed': []}
+        with mock.patch.dict(config.config['GENERAL'], {'SERIAL_PORTS': ['COM96', 'COM97', 'COM98']}), \
+                mock.patch.object(server, 'apply_serial_ports_change', return_value=result):
+            self.client.emit('set_config', {'section': 'GENERAL', 'key': 'SERIAL_PORTS', 'value': ['COM97'], 'remove_flag': True})
+            self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), ['COM96', 'COM98'])
 
     def test_overlapping_serial_port_changes(self):
         config = server.RaceContext.serverconfig

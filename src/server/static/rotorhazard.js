@@ -1687,8 +1687,8 @@ function emit_serial_port_request(name, data, reply_fn) {
 
 // saves the given serial-ports list; for added ports a popup is shown while connecting and then (if not closed
 //  by the user) the outcome (an ESP32 module without timer firmware is offered for flash-update); 'done_fn(result)' is called when finished;
-//  if 'add_flag' then the given ports are added to the configured ones
-function save_serial_ports_config(values, added, done_fn, add_flag) {
+//  if 'add_flag' then the given ports are added to the configured ones; if 'remove_flag' then they are removed
+function save_serial_ports_config(values, added, done_fn, add_flag, remove_flag) {
 	var connecting_msg = null;
 	if (added.length) {
 		connecting_msg = show_serial_port_popup(
@@ -1698,7 +1698,8 @@ function save_serial_ports_config(values, added, done_fn, add_flag) {
 		section: 'GENERAL',
 		key: 'SERIAL_PORTS',
 		value: values,
-		add_flag: !!add_flag
+		add_flag: !!add_flag,
+		remove_flag: !!remove_flag
 	};
 	emit_serial_port_request('set_config', data, function (result, lost_flag) {
 		// the outcome is only shown if the 'Connecting' popup is still displayed
@@ -1879,6 +1880,54 @@ function show_select_nodes_popup() {
 		save_serial_ports_config([port], [port], null, true);
 	});
 }
+
+// shows a popup with a 'Remove Port' button for each of the given serial ports that is still configured, and a link to the
+//  serial ports on the Advanced Settings page
+function show_remove_ports_popup(ports) {
+	socket.emit('get_serial_port_status', {}, function (status) {
+		ports = ports.filter(function (port) { return status && status[port]; });
+		if (!ports.length) {
+			return;
+		}
+		var popup_el = $('<div class="popup serial-port-wide-popup">');
+		popup_el.append($('<h2>').text(__('Remove Serial Port')));
+		var content_el = $('<div class="popup-content">').appendTo(popup_el);
+		ports.forEach(function (port) {
+			var text = __('Port {0} cannot be accessed, remove it?').replace('{0}', port);
+			var nodes = status[port].nodes || [];
+			if (nodes.length) {
+				text += ' ' + __('Its nodes ({0}) will be removed, and any nodes after them will move up to the freed seats.')
+					.replace('{0}', __('Node') + ' ' + nodes.join(', '));
+			}
+			content_el.append($('<p>').text(text));
+			$('<button type="button" class="btn-danger">').text(__('Remove Port'))
+				.attr('aria-label', __('Remove Port') + ' ' + port)
+				.on('click', function () {
+					$.magnificPopup.close();
+					save_serial_ports_config([port], [], null, false, true);
+				})
+				.appendTo($('<p>').appendTo(content_el));
+		});
+		$('<p>')
+			.append($('<a class="button-like" href="/advanced-settings#serial-port-setup">')
+				.text(__('Hardware Settings')))
+			.append(' ')
+			.append($('<button type="button" class="cancel">').text(__('Cancel')))
+			.appendTo(content_el);
+		$.magnificPopup.open({
+			items: {
+				src: popup_el,
+				type: 'inline',
+			}
+		});
+	});
+}
+
+// 'Remove Port' link in the missing-port server message
+$(document).on('click', '.remove-ports-link', function () {
+	show_remove_ports_popup($(this).data('ports'));
+	return false;
+});
 
 // 'Select Nodes' link in the "no receiver nodes found" server message
 $(document).on('click', '.select-nodes-link', function () {

@@ -270,7 +270,7 @@ ERROR_REPORT_INTERVAL_SECS = 600  # delay between comm-error reports to log
 
 NODE_FW_PATHNAME = "firmware/RH_S32_BPill_node.bin"
 FWUPD_TYPE_S32BPILL = 'S32_BPill'
-# node board selected for firmware update (dict with 'port', 'type', 'version', 'proctype'), if any
+# node board selected for firmware update (dict with 'port', 'type', 'version', 'proctype', 'added'), if any
 FwupdSelection = None
 FWUPD_PORT_WAIT_SECS = 2.0  # for the port selected for node firmware update
 
@@ -280,10 +280,10 @@ def getFwupdSelection():
         return FwupdSelection
     return None
 
-# sets the node board selected for firmware update
-def setFwupdSelection(portStr, typeStr, versionStr=None, proctypeStr=None):
+# sets the node board selected for firmware update; 'addedFlag' is True if selected because the node was added
+def setFwupdSelection(portStr, typeStr, versionStr=None, proctypeStr=None, addedFlag=False):
     global FwupdSelection
-    FwupdSelection = {'port': portStr, 'type': typeStr, 'version': versionStr, 'proctype': proctypeStr}
+    FwupdSelection = {'port': portStr, 'type': typeStr, 'version': versionStr, 'proctype': proctypeStr, 'added': addedFlag}
 
 # clears the node board selected for firmware update
 def clearFwupdSelection():
@@ -3311,6 +3311,9 @@ def on_set_config(data):
     if data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS' and data.get('add_flag'):
         # given ports are added to the configured ones
         data['value'] = old_serial_ports + [port for port in data['value'] if port not in old_serial_ports]
+    elif data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS' and data.get('remove_flag'):
+        # given ports are removed from the configured ones
+        data['value'] = [port for port in old_serial_ports if port not in data['value']]
     if data['section'] == 'GENERAL' and data['key'] == 'SERIAL_PORTS' and \
             RaceContext.race.race_status != RaceStatus.READY and \
             set(data['value'] or []) != set(old_serial_ports):
@@ -3343,6 +3346,9 @@ def on_set_config(data):
                                 [port for port in data['value'] if port not in old_serial_ports and port not in current_ports]
                 old_serial_ports = current_ports
             serial_ports_result = set_serial_ports_config(old_serial_ports, data)
+            for port in serial_ports_result['attempted']:
+                if port not in serial_ports_result['failed']:
+                    selectFwupdAddedPort(port)
         if serial_ports_result['restart']:
             RaceContext.serverstate.set_restart_required()
     if mock_nodes_flag:
@@ -3428,6 +3434,25 @@ def getFwupdTypeForNode(node):
         return FWUPD_TYPE_S32BPILL
     return FWUPD_TYPE_ESP32 if isEsp32FwNode(node) else None
 
+# returns the node on the given port if open for nodes (or the info node if no receiver modules), else None
+def getOpenNodeOnPort(rh_interface, port):
+    port_key = SerialPortInfo._norm_key(port)
+    for node in list(rh_interface.nodes) + [getattr(rh_interface, 'info_node_obj', None)]:
+        serial_obj = getattr(node, 'serial', None)
+        if serial_obj is not None and SerialPortInfo._norm_key(serial_obj.port) == port_key:
+            return node
+    return None
+
+# selects the node board on the given newly added port for firmware update (if it can be flash-updated)
+def selectFwupdAddedPort(port):
+    rh_interface = RaceContext.interface.get_rh_interface()
+    node = getOpenNodeOnPort(rh_interface, port) if rh_interface and not SerialPortInfo.is_url_port(port) else None
+    typeStr = getFwupdTypeForNode(node) if node else None
+    if typeStr:
+        rh_interface.set_fwupd_serial_obj(node.serial)
+        setFwupdSelection(node.serial.name, typeStr, node.firmware_version_str, node.firmware_proctype_str, True)
+        logger.info("Serial port '{}' selected for node firmware update ({}, added node)".format(port, typeStr))
+
 @SOCKET_IO.on('select_fwupd_port')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
@@ -3441,23 +3466,18 @@ def on_select_fwupd_port(data):
     if SerialPortInfo.is_url_port(port):
         logger.info("Network node port '{}' not selected for node firmware update (not supported)".format(port))
         return {'ok': False, 'message': __('Flashing of network nodes is not supported.')}
-    port_key = SerialPortInfo._norm_key(port)
     # port already open for nodes: use the node there
-    open_nodes = list(rh_interface.nodes)
-    if rh_interface.info_node_obj and rh_interface.info_node_obj not in open_nodes:
-        open_nodes.append(rh_interface.info_node_obj)
-    for node in open_nodes:
-        serial_obj = getattr(node, 'serial', None)
-        if serial_obj is not None and SerialPortInfo._norm_key(serial_obj.port) == port_key:
-            typeStr = getFwupdTypeForNode(node)
-            if not typeStr:
-                logger.info("Node on serial port '{}' (type={}) is not a node board that can be flash-updated".\
-                            format(port, node.firmware_proctype_str))
-                return {'ok': False}
-            rh_interface.set_fwupd_serial_obj(serial_obj)
-            setFwupdSelection(serial_obj.name, typeStr, node.firmware_version_str, node.firmware_proctype_str)
-            logger.info("Serial port '{}' selected for node firmware update ({}, open node)".format(port, typeStr))
-            return {'ok': True, 'type': typeStr}
+    node = getOpenNodeOnPort(rh_interface, port)
+    if node:
+        typeStr = getFwupdTypeForNode(node)
+        if not typeStr:
+            logger.info("Node on serial port '{}' (type={}) is not a node board that can be flash-updated".\
+                        format(port, node.firmware_proctype_str))
+            return {'ok': False}
+        rh_interface.set_fwupd_serial_obj(node.serial)
+        setFwupdSelection(node.serial.name, typeStr, node.firmware_version_str, node.firmware_proctype_str)
+        logger.info("Serial port '{}' selected for node firmware update ({}, open node)".format(port, typeStr))
+        return {'ok': True, 'type': typeStr}
     # port not open: attempt connection to a node there, then close the port
     RaceContext.band_scanner.release_ports([port])
     denied_msg = getPortAccessDeniedMsg(port)
@@ -3967,7 +3987,8 @@ def get_pilotrace(data):
 #  (non-operational), then adds the given firmware-update port to the configuration if no serial ports are
 #  configured and there are no nodes
 def configureFwupdPortIfNone(portStr):
-    if portStr and getFwupdSelection():
+    fwupdSelection = getFwupdSelection()
+    if portStr and fwupdSelection and not fwupdSelection['added']:
         rh_interface = RaceContext.interface.get_rh_interface()
         open_ports = rh_interface.get_serial_port_names() if rh_interface else set()
         configured = list(RaceContext.serverconfig.get_item('GENERAL', 'SERIAL_PORTS') or [])
@@ -4851,14 +4872,19 @@ def get_missing_serial_ports(ports, wait_secs=0):
             (SerialPortInfo.is_url_port(port) or \
              not ((s32_flag and SerialPortInfo.is_onboard_uart_port(port)) or SerialPortInfo.port_present(port, wait_secs))))]
 
-# sets or clears the missing-port UI message (with the 'Select Nodes' link if there are no nodes)
+# sets or clears the missing-port UI message (with a link that opens the 'Remove Port' popup if there are nodes not on
+#  the missing ports, or the 'Select Nodes' link if not)
 def set_missing_ports_message(missing_ports):
     set_missing_ports_message.ports = missing_ports
     if missing_ports:
         msg_str = __("Port {0} cannot be accessed and may need to be reconnected") if len(missing_ports) == 1 else \
                   __("Ports {0} cannot be accessed and may need to be reconnected")
         msg_str = msg_str.replace('{0}', ', '.join(missing_ports))
-        if RaceContext.race.num_nodes == 0:
+        if RaceContext.race.num_nodes > 0 and any(getattr(getattr(node, 'serial', None), 'port', None) not in missing_ports \
+                                                  for node in RaceContext.interface.nodes):
+            msg_str += ', {} <a href="#" class="remove-ports-link" data-ports="{}">{}</a>'.format(__("or you can"), \
+                        html.escape(json.dumps(missing_ports)), __("Remove Port") if len(missing_ports) == 1 else __("Remove Ports"))
+        else:
             msg_str += ', ' + __("or you may") + ' ' + addNodesMsgStr()
         RaceContext.rhui.set_ui_message('node-port', msg_str, header='Warning', subclass='missing')
     else:
