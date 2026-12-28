@@ -29,7 +29,7 @@ from time import monotonic
 from Database import LapSource
 from RHRace import RaceStatus
 from FlaskAppObj import APP
-from calibration_analysis import AUTO_CAL, NoSuggestion, suggest_calibration
+from calibration_analysis import AUTO_CAL, IGNORE_LOWER_PEAKS, NoSuggestion, suggest_calibration
 
 logger = logging.getLogger(__name__)
 
@@ -449,7 +449,7 @@ class Calibration:
         enter_at, exit_at = suggestion.enter_at, suggestion.exit_at
         if race.race_status == RaceStatus.RACING:
             previous_count = _count_active(current_laps)
-            undo['stamps'] = self._recover_laps(seat_index, suggestion.laps, node.history_times)
+            undo['stamps'], undo['replaced'] = self._recover_laps(seat_index, suggestion.laps, node.history_times)
             if not undo['stamps']:
                 logger.info('Auto adjust of node {}: no missed lap to recover; levels unchanged'.format(seat_index + 1))
                 return None, NoSuggestion.NO_MISSED_LAP
@@ -480,6 +480,9 @@ class Calibration:
         previous_count = _count_active(laps)
         if 'stamps' in undo:
             mode = 'recover'
+            for idx, lap in enumerate(laps):
+                if lap.deleted and lap.source != LapSource.RECALC and lap.lap_time_stamp in undo['replaced']:
+                    race.restore_deleted_lap(seat_index, idx, update_race_state=False)
             indexes = [idx for idx, lap in enumerate(laps) if lap.source == LapSource.RECALC and not lap.deleted
                        and lap.lap_time_stamp in undo['stamps']]
             for count, idx in enumerate(indexes, 1):
@@ -495,7 +498,8 @@ class Calibration:
         return _adjust_result(undo['enter_at'], undo['exit_at'], mode, laps, previous_count), None
 
     def _recover_laps(self, seat_index, suggested_laps, history_times):
-        '''Inserts the suggested passes the seat has no lap for; returns their time stamps.'''
+        '''Inserts the suggested passes the seat has no lap for; returns their time stamps, and those of the laps
+           deleted for having a lower peak within the minimum lap time of one.'''
         race = self._racecontext.race
         min_lap_ms = self._racecontext.rhdata.get_optionInt('MinLapSec') * 1000
         min_lap_behavior = self._racecontext.serverconfig.get_item_int('TIMING', 'MinLapBehavior')
@@ -503,6 +507,14 @@ class Calibration:
         match_ms = AUTO_CAL['HOLESHOT_MATCH_S'] * 1000
         laps = race.node_laps.get(seat_index) or []
         missed = []
+        replaced = []
+        keep_highest = min_lap_behavior == IGNORE_LOWER_PEAKS
+        if keep_highest:
+            suggested_laps = sorted(suggested_laps, key=lambda lap: lap.get('peak_rssi', 0), reverse=True)
+        def replaceable(other, lap):
+            # a lap timed by the node with a lower peak, while the pilot has not finished
+            return keep_highest and other.source == LapSource.REALTIME and other.peak_rssi and \
+                other.peak_rssi < lap['peak_rssi'] and not race.get_node_finished_flag(seat_index)
         for lap in suggested_laps:
             stamp = lap['lap_time_stamp']
             if lap['deleted'] or lap.get('open') or lap['crossingEnd'] > settled_end:
@@ -510,16 +522,21 @@ class Calibration:
             # a lap near it, deleted or not, is the same pass
             if any(abs(other.lap_time_stamp - stamp) <= match_ms for other in laps):
                 continue
-            if min_lap_behavior and any(abs(other.lap_time_stamp - stamp) < min_lap_ms
-                                        for other in laps if not other.deleted):
+            close = [other for other in laps if not other.deleted and
+                     abs(other.lap_time_stamp - stamp) < min_lap_ms] if min_lap_behavior else []
+            if not all(replaceable(other, lap) for other in close):
                 continue
             if min_lap_behavior and any(abs(other['lap_time_stamp'] - stamp) < min_lap_ms for other in missed):
                 continue
             missed.append(lap)
+            replaced += [other for other in close if other not in replaced]
+        missed.sort(key=lambda lap: lap['lap_time_stamp'])
+        for other in replaced:
+            race.delete_lap(seat_index, race.node_laps[seat_index].index(other), update_race_state=False)
         for count, lap in enumerate(missed, 1):
             race.insert_lap(seat_index, lap['lap_time_stamp'], LapSource.RECALC, peak_rssi=lap.get('peak_rssi'),
                             update_race_state=(count == len(missed)))
-        return [lap['lap_time_stamp'] for lap in missed]
+        return [lap['lap_time_stamp'] for lap in missed], [lap.lap_time_stamp for lap in replaced]
 
     def _lap_summaries(self, seat_index, stamps):
         '''The laps with these time stamps still present, in time stamp order, numbered as the Run page shows them.'''

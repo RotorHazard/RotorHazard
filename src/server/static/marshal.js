@@ -19,6 +19,7 @@ class RHMarshal {
 	start_thresh_lower_duration = 0;
 	min_lap_ms = 0;
 	min_lap_behavior = null;
+	IGNORE_LOWER_PEAKS = 2; // min_lap_behavior value that keeps the highest peak within the minimum lap time
 	min_first_crossing_ms = 0;
 
 	callbacks = {
@@ -829,8 +830,25 @@ class RHMarshal {
 		}
 	}
 
+	applyMinLap(lap, last_lap, laps) {
+		// marks a lap within the minimum lap time of the last one as deleted, or the last one if its peak is to be ignored
+		// returns the lap that is now the last one
+		lap.deleted = false;
+		if (last_lap && self.min_lap_behavior && lap.lap_time_stamp < last_lap.lap_time_stamp + self.min_lap_ms) {
+			var race_format = self.race.race_format;
+			// no lap is replaced after the first crossing past the race time
+			var finished = !race_format.unlimited_time && laps[laps.length - 1].lap_time_stamp > race_format.race_time_sec * 1000;
+			if (self.min_lap_behavior != self.IGNORE_LOWER_PEAKS || finished || (lap.peak_rssi || 0) <= (last_lap.peak_rssi || 0)) {
+				lap.deleted = true;
+				return last_lap;
+			}
+			last_lap.deleted = true;
+		}
+		return lap;
+	}
+
 	processRXData() {
-		var last_lap_time_stamp = -Infinity;
+		var last_lap = null;
 		var laps = [];
 		if (self.race.marshal_type == self.MARSHAL_TYPE.PASS_PEAK_ONLY || self.race.marshal_type == self.MARSHAL_TYPE.HYBRID_PASS_PEAK) {
 			for (var lap_i in self.race.laps) {
@@ -844,11 +862,8 @@ class RHMarshal {
 					lap.deleted = true;
 				} else if (typeof lap.peak_rssi === 'number' && lap.peak_rssi < self.race.enter_at) {  // (kept if no peak recorded)
 					lap.deleted = true;
-				} else if (self.min_lap_behavior && lap.lap_time_stamp < last_lap_time_stamp + self.min_lap_ms) {  // short lap
-					lap.deleted = true;
 				} else {
-					lap.deleted = false;
-					last_lap_time_stamp = lap.lap_time_stamp;
+					last_lap = self.applyMinLap(lap, last_lap, laps);
 				}
 				laps.push(lap);  // used for the crossing markers and late-lap deletion
 			}
@@ -917,10 +932,8 @@ class RHMarshal {
 							};
 							if (lap_time_stamp < self.min_first_crossing_ms) {
 								lapdata.deleted = true;
-							} else if (self.min_lap_behavior && lap_time_stamp < last_lap_time_stamp + self.min_lap_ms) {
-								lapdata.deleted = true;
 							} else {
-								last_lap_time_stamp = lap_time_stamp;
+								last_lap = self.applyMinLap(lapdata, last_lap, laps);
 							}
 							laps.push(lapdata);
 						}

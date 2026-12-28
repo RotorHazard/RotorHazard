@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 #  'compute_laps' is the Marshal page's crossing algorithm ('computeLaps' in marshal.js); the
 #  two must give the same laps for the same inputs.
 
+IGNORE_LOWER_PEAKS = 2  # MinLapBehavior value that keeps the highest peak within the minimum lap time
+
 AUTO_CAL = {
     'MIN_SPAN': 15,             # RSSI span below which the history holds no usable signal
     'BAND_MARGIN': 2,           # lowest EnterAt tried is this far above the trace minimum
@@ -93,10 +95,17 @@ def _js_round(value):
     # JavaScript's Math.round, which rounds halves up
     return math.floor(value + 0.5)
 
+def _mark_replaced(lap):
+    # a lap given up for a higher peak within the minimum lap time
+    lap['deleted'] = True
+    lap['noise'] = True
+    lap['replaced'] = True
+
 def compute_laps(values, times, start_time, enter_at, exit_at, unlimited_time, race_time_sec,
                  min_lap_ms, min_lap_behavior, min_first_crossing_ms):
     '''Laps the crossing algorithm gives for the history with these thresholds.'''
     last_lap_time_stamp = -math.inf
+    last_lap = None
     laps = []
     crossing = False
     crossing_start = 0
@@ -121,11 +130,16 @@ def compute_laps(values, times, start_time, enter_at, exit_at, unlimited_time, r
                 if lap_time_stamp < min_first_crossing_ms:
                     lap['deleted'] = True
                     lap['noise'] = True
-                elif min_lap_behavior and lap_time_stamp < last_lap_time_stamp + min_lap_ms:
+                elif min_lap_behavior and lap_time_stamp < last_lap_time_stamp + min_lap_ms and not (
+                        min_lap_behavior == IGNORE_LOWER_PEAKS and peak_rssi > last_lap['peak_rssi'] and
+                        (unlimited_time or laps[-1]['lap_time_stamp'] <= race_time_sec * 1000)):
                     lap['deleted'] = True
                     lap['noise'] = True
                 else:
+                    if min_lap_behavior and lap_time_stamp < last_lap_time_stamp + min_lap_ms:
+                        _mark_replaced(last_lap)  # no lap is replaced after the first crossing past the race time
                     last_lap_time_stamp = lap_time_stamp
+                    last_lap = lap
                 laps.append(lap)
             crossing = False
             peak_rssi = 0
@@ -180,7 +194,7 @@ def _mark_trailing_noise(laps, min_lap_ms, end_ms):
     flagged = []
     last_stamp = None
     for lap in laps:
-        if lap.get('late') or (lap['deleted'] and not lap.get('noise')):
+        if lap.get('late') or lap.get('replaced') or (lap['deleted'] and not lap.get('noise')):
             continue
         flagged.append((lap, lap.get('noise') or
                         (last_stamp is not None and lap['lap_time_stamp'] - last_stamp < min_gap)))
@@ -409,7 +423,15 @@ def suggest_calibration(values, times, start_time, unlimited_time, race_time_sec
             after = [lap for lap in compute_laps(all_values, all_times, start_time, found.enter_at, found.exit_at,
                                                  unlimited_time, race_time_sec, min_lap_ms, min_lap_behavior,
                                                  min_first_crossing_ms) if lap['crossingEnd'] > race_end]
-            found.laps = [lap for lap in found.laps if not lap.get('open')] + after
+            found.laps = [lap for lap in found.laps if not lap.get('open')]
+            if min_lap_behavior == IGNORE_LOWER_PEAKS:
+                # the last lap before the end of the race time gives way to a higher peak just after it
+                last_lap = next((lap for lap in reversed(found.laps) if not lap['deleted']), None)
+                next_lap = next((lap for lap in after if not lap['deleted']), None)
+                if last_lap and next_lap and next_lap.get('peak_rssi', 0) > last_lap['peak_rssi'] and \
+                        next_lap['lap_time_stamp'] < last_lap['lap_time_stamp'] + min_lap_ms:
+                    _mark_replaced(last_lap)
+            found.laps += after
             found.lap_count = len([lap for lap in found.laps if not lap['deleted']])
     return found, reason
 

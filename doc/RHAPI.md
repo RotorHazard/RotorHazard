@@ -1575,7 +1575,7 @@ Suggest EnterAt/ExitAt values for a seat of the current race from its RSSI histo
 
 #### race.seat_auto_adjust(seat_index)
 Apply the Marshal page's "Auto Adjust" to a seat of the current race. When a pass is recovered, or once the race is stopped, the suggested EnterAt/ExitAt are set on the node and saved to the current profile.
-- While the race is running (`'recover'` mode), only passes the seat has no lap for are added, with `race.lap_insert`, as recalculated laps; existing laps are kept. Passes still in progress or ending within the last few seconds, passes within a second of an existing (or deleted) lap, and, unless the minimum lap behavior is "Highlight", passes closer than the minimum lap time to a counted lap are skipped. If the node is crossing the gate, the new levels are set when the crossing ends. If no pass is added, nothing is changed: EnterAt/ExitAt are left as they were, no undo is kept (an earlier one stays available), and `None` is returned.
+- While the race is running (`'recover'` mode), only passes the seat has no lap for are added, with `race.lap_insert`, as recalculated laps; existing laps are kept. Passes still in progress or ending within the last few seconds, passes within a second of an existing (or deleted) lap, and, unless the minimum lap behavior is "Highlight", passes closer than the minimum lap time to a counted lap are skipped. With "Ignore lower peaks", a pass with a higher peak replaces the laps timed by the node that are too close to it. If the node is crossing the gate, the new levels are set when the crossing ends. If no pass is added, nothing is changed: EnterAt/ExitAt are left as they were, no undo is kept (an earlier one stays available), and `None` is returned.
 - Once the race is stopped (`'replace'` mode), the seat's laps are replaced by the recalculated laps plus its existing manual and API laps, as with `laps_replace`.
 
 The previous values (and, once stopped, laps) are kept for `seat_auto_adjust_undo`. Returns `dict` with `enter_at`, `exit_at`, `mode`, `lap_count` (counted laps after the change), `laps_added` (change in the number of counted laps) and `recovered_laps`, or `None` if nothing was changed, including when no race is running or stopped.
@@ -1588,7 +1588,7 @@ The previous values (and, once stopped, laps) are kept for `seat_auto_adjust_und
 - `seat_index` (int): seat to adjust
 
 #### race.seat_auto_adjust_undo(seat_index)
-Undo the seat's last `seat_auto_adjust` in the current race: EnterAt/ExitAt are set back and saved to the profile, and the laps it added are deleted (`'recover'` mode) or its previous laps put back (`'replace'` mode). Laps recorded since the adjustment are kept in `'recover'` mode. Returns `True` if undone, `False` if there was nothing to undo in the current race.
+Undo the seat's last `seat_auto_adjust` in the current race: EnterAt/ExitAt are set back and saved to the profile, and the laps it added are deleted and any it replaced are restored (`'recover'` mode) or its previous laps put back (`'replace'` mode). Laps recorded since the adjustment are kept in `'recover'` mode. Returns `True` if undone, `False` if there was nothing to undo in the current race.
 - `seat_index` (int): seat to restore
 
 #### race.last_race

@@ -46,7 +46,8 @@ Only readings from the race start to the end of the race time are used. For unli
 Every trial EnterAt/ExitAt pair goes through `compute_laps`. Its usual rules apply:
 
 - Passes before MinFirstCrossing are deleted as noise.
-- With MinLapBehavior 1, passes inside the minimum lap time are deleted as noise.
+- With MinLapBehavior 1 (discard), passes inside the minimum lap time of the last counted pass are deleted as noise.
+- With MinLapBehavior 2 (ignore lower peaks), the pass with the higher peak is kept and the other is deleted as noise. The earlier pass is kept when the peaks are equal, or when there was already a crossing after the race time.
 - Laps after the race time are marked late.
 
 Then these extra marks are added:
@@ -247,6 +248,8 @@ The pages only fill in the fields. Plugins and other clients can also apply a su
   - passes still in progress, or ending within the last `LIVE_SETTLE_S` (3 s) of the history, which are left to the node
   - passes within `HOLESHOT_MATCH_S` (1 s) of an existing lap, deleted or not, since that is the same pass
   - unless MinLapBehavior is 0 (highlight), passes closer than the minimum lap to a counted lap or to another added pass
+
+  With MinLapBehavior 2 (ignore lower peaks), a pass with a higher peak replaces the laps timed by the node that are too close to it, unless the pilot has finished. Undo restores them.
 
   If no pass is added, nothing is changed and the reason is `no_missed_lap`. Otherwise the result lists the added laps as the Run page numbers them (`-1` for a late lap).
 - **Stopped race (`'replace'` mode):** the seat's laps are replaced by the recalculated laps plus its existing manual and API laps.
