@@ -1936,7 +1936,7 @@ class RHRace():
                         last_lap_id = lap.lap_number
                         lap_number = self.get_displayed_lap_number(last_lap_id)
                         splits = self.get_splits(node_idx, last_lap_id)
-                        if lap.lap_time > 0 and idx > 0 and lap.lap_time < fastest_lap_time:
+                        if not lap.deleted and lap.lap_number > 0 and 0 < lap.lap_time < fastest_lap_time:
                             fastest_lap_time = lap.lap_time
                             fastest_lap_index = idx
                     else:
