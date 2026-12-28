@@ -419,6 +419,8 @@ class SocketNodeTest(unittest.TestCase):
                 self.assertEqual(serial_node.discover(*args), [])
             self.assertEqual([rec.levelname for rec in logs.records], [level])
 
+    @mock.patch.object(serial_node, 'REOPEN_INTERVAL_SECS', 0.3)
+    @mock.patch.object(url_port, 'RETRY_MAX_SECS', 1.5)
     def test_silent_node_listener_up(self):
         '''The node is off but its bridge still accepts connections: few reconnects, no reopen reported,
            and another node is not held up'''
@@ -430,7 +432,7 @@ class SocketNodeTest(unittest.TestCase):
         conns = len(self.fake.conns)
         messages = len(intf.messages)
         longest = 0
-        end = time.monotonic() + 15
+        end = time.monotonic() + 3.5
         while time.monotonic() < end:
             for node in nodes:
                 node.read_block(intf, 0x0D, 8)
@@ -440,7 +442,7 @@ class SocketNodeTest(unittest.TestCase):
             gevent.sleep(0.1)
         self.assertEqual(getattr(nodes[0].serial, 'rh_reopen_count', 0), 0)
         self.assertEqual(intf.messages[messages:], [])  # logged once
-        self.assertLessEqual(len(self.fake.conns) - conns, 3)  # after 2, 4 and 8 s
+        self.assertLessEqual(len(self.fake.conns) - conns, 3)  # after 0.3, 0.6 and 1.2 s
         self.assertLess(longest, 0.5)
         self.fake.silent = False  # reopened once the node answers
         self.assertTrue(wait_for(lambda: nodes[0].read_block(intf, 0x0D, 8) is not None, 13.0))

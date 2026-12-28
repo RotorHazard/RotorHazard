@@ -273,6 +273,7 @@ FWUPD_TYPE_S32BPILL = 'S32_BPill'
 # node board selected for firmware update (dict with 'port', 'type', 'version', 'proctype', 'added'), if any
 FwupdSelection = None
 FWUPD_PORT_WAIT_SECS = 2.0  # for the port selected for node firmware update
+SENSOR_DISCOVER_DELAY_SECS = 0.5  # delay before looking for sensors at startup
 
 # returns the node board selected for firmware update if its port is the current update port, else None
 def getFwupdSelection():
@@ -5648,7 +5649,7 @@ def rh_program_initialize(reg_endpoints_flag=True):
                 RaceContext.interface.set_intf_error_report_percent_limit(1.0)
 
         # Delay to get I2C addresses through interface class initialization
-        gevent.sleep(0.500)
+        gevent.sleep(SENSOR_DISCOVER_DELAY_SECS)
 
         try:
             RaceContext.sensors.discover(config=RaceContext.serverconfig.get_section('SENSORS'), **HardwareHelpers)

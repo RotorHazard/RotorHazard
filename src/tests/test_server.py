@@ -37,6 +37,7 @@ import server
 server.RaceContext.serverconfig.config['SECRETS']['ADMIN_USERNAME'] = ''
 server.RaceContext.serverconfig.config['SECRETS']['ADMIN_PASSWORD'] = ''
 server.RaceContext.serverconfig.config['GENERAL']['DEBUG'] = True
+server.SENSOR_DISCOVER_DELAY_SECS = 0  # no hardware to wait for
 
 from Node import Node
 from RHUI import UIField, UIFieldType
@@ -74,6 +75,13 @@ class ServerTest(unittest.TestCase):
                 return resp['args'][0]
         self.fail('No response of type {0}'.format(event))
 
+    def stage_race(self):
+        '''Starts a race with the current format, without its staging delays.'''
+        race = server.RaceContext.race
+        with mock.patch.multiple(race.format, staging_fixed_tones=0, start_delay_min_ms=0, start_delay_max_ms=0), \
+                mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SYNC_LEADTIME_SECS': 0}):
+            race.stage(immediate=True)
+
     def test_sensors(self):
         self.assertTrue(any(s.name == 'TestSensor' for s in server.RaceContext.sensors))
 
@@ -105,6 +113,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(resp['pilots']), num_pilots+1)
 
     def test_alter_pilot(self):
+        self.client.emit('add_pilot')
         for pilot in server.RaceContext.rhdata.get_pilots():
             data = {
                 'pilot_id': pilot.id,
@@ -125,12 +134,10 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(pilot['name'], data['name'])
 
     def test_delete_pilot(self):
+        pilot_id = server.RHAPI.db.pilot_add().id
         self.client.emit('load_data', {'load_types': ['pilot_data']})
         resp = self.get_response('pilot_data')
         num_pilots = len(resp['pilots'])
-        pilot_id = 0
-        for pilot in resp['pilots']:
-            pilot_id = pilot['pilot_id']
         self.client.emit('delete_pilot', {'pilot': pilot_id})
         self.client.emit('load_data', {'load_types': ['pilot_data']})
         resp = self.get_response('pilot_data')
@@ -155,12 +162,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(resp['profile_description'], data['profile_description'])
 
     def test_delete_profile(self):
+        profile_id = server.RHAPI.db.frequencyset_add().id
         self.client.emit('load_data', {'load_types': ['node_tuning']})
         resp = self.get_response('node_tuning')
         num_profiles = len(resp['profile_ids'])
-        profile_id = 0
-        for profile in resp['profile_ids']:
-            profile_id = profile
         self.client.emit('set_profile', {'profile': profile_id})
         self.client.emit('delete_profile')
         self.client.emit('load_data', {'load_types': ['node_tuning']})
@@ -204,12 +209,10 @@ class ServerTest(unittest.TestCase):
         self.fail('No matching format in response')
 
     def test_delete_race_format(self):
+        format_id = server.RHAPI.db.raceformat_add(name='test format').id
         self.client.emit('load_data', {'load_types': ['format_data']})
         resp = self.get_response('format_data')
         num_formats = len(resp['formats'])
-        format_id = 0
-        for format_obj in resp['formats']:
-            format_id = format_obj['id']
         self.client.emit('delete_race_format', {'format_id': format_id})
         resp = self.get_response('format_data')
         self.assertEqual(len(resp['formats']), num_formats-1)
@@ -224,7 +227,7 @@ class ServerTest(unittest.TestCase):
 
     def test_alter_race_class(self):
         data = {
-            'class_id': 1,
+            'class_id': server.RHAPI.db.raceclass_add(name='test class').id,
             'class_name': 'New name',
             'class_format': 0,
             'class_description': 'Test class'
@@ -232,18 +235,17 @@ class ServerTest(unittest.TestCase):
         self.client.emit('alter_race_class', data)
         self.client.emit('load_data', {'load_types': ['class_data']})
         resp = self.get_response('class_data')
-        self.assertEqual(resp['classes'][0]['name'], data['class_name'])
+        altered = next(c for c in resp['classes'] if c['id'] == data['class_id'])
+        self.assertEqual(altered['name'], data['class_name'])
         # a 'class_format' of 0 means no format and is stored as CLASS_ID_NONE
-        self.assertEqual(resp['classes'][0]['format'], None)
-        self.assertEqual(resp['classes'][0]['description'], data['class_description'])
+        self.assertEqual(altered['format'], None)
+        self.assertEqual(altered['description'], data['class_description'])
 
     def test_delete_race_class(self):
+        class_id = server.RHAPI.db.raceclass_add(name='test class').id
         self.client.emit('load_data', {'load_types': ['class_data']})
         resp = self.get_response('class_data')
         num_classes = len(resp['classes'])
-        class_id = 0
-        for class_obj in resp['classes']:
-            class_id = class_obj['id']
         self.client.emit('delete_class', {'class': class_id})
         resp = self.get_response('class_data')
         self.assertEqual(len(resp['classes']), num_classes-1)
@@ -257,21 +259,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(resp['heats']), num_heats+1)
 
     def test_alter_heat(self):
-        self.client.emit('add_pilot')
+        pilot = server.RHAPI.db.pilot_add()
+        raceclass = server.RHAPI.db.raceclass_add(name='test class')
         self.client.emit('add_heat')
-        self.client.emit('add_race_class')
 
-        # use the heat just added and its first slot, rather than assuming ID 1,
-        #  which only matches on a database with no previous test runs in it
+        # use the heat just added and its first slot
         self.client.emit('load_data', {'load_types': ['heat_data']})
         heat = self.get_response('heat_data')['heats'][-1]
 
         data = {
             'heat': heat['id'],
             'node': 0,
-            'pilot': 1,
+            'pilot': pilot.id,
             'name': 'Test',
-            'class': 1,
+            'class': raceclass.id,
             'slot_id': heat['slots'][0]['id']
         }
         self.client.emit('alter_heat', data)
@@ -283,12 +284,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(altered['class_id'], data['class'])
 
     def test_delete_heat(self):
+        heat_id = server.RHAPI.db.heat_add().id
         self.client.emit('load_data', {'load_types': ['heat_data']})
         resp = self.get_response('heat_data')
         num_heats = len(resp['heats'])
-        heat_id = 0
-        for heat in resp['heats']:
-            heat_id = heat['id']
         self.client.emit('delete_heat', {'heat': heat_id})
         resp = self.get_response('heat_data')
         self.assertEqual(len(resp['heats']), num_heats-1)
@@ -427,12 +426,13 @@ class ServerTest(unittest.TestCase):
         interface = server.RaceContext.interface
         set_all_frequencies = interface.set_all_frequencies
         def slow_set_all_frequencies(*args, **kwargs):
-            gevent.sleep(1.0)  # like a mirror with many nodes
+            gevent.sleep(0.2)  # like a mirror with many nodes
             return set_all_frequencies(*args, **kwargs)
-        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() + 1.5)
-        with mock.patch.object(interface, 'set_all_frequencies', slow_set_all_frequencies):
+        assigned_ms = server.RaceContext.serverstate.monotonic_to_epoch_millis(monotonic() + 2.2)
+        with mock.patch.object(interface, 'set_all_frequencies', slow_set_all_frequencies), \
+                mock.patch.dict(server.RaceContext.serverconfig.config['GENERAL'], {'SYNC_LEADTIME_SECS': 5}):
             server.RaceContext.race.stage({'secondary_format': True, 'start_time_epoch_ms': assigned_ms})
-        # the assigned start is still 0.5 s away after setup, so it should be used
+        # the assigned start is still ahead after setup, so it should be used even if closer than the lead time
         self.assertAlmostEqual(server.RaceContext.race.start_time_epoch_ms, assigned_ms, delta=2)
 
     def test_stage_rejected_assigned_start_logged(self):
@@ -814,7 +814,7 @@ class ServerTest(unittest.TestCase):
         panels = server.RHAPI.ui.register_panel('test_panel', "Test Panel", 'test_page', 1)
         self.assertEqual(panels, server.RHAPI.ui.panels)
         self.assertGreater(len(server.RHAPI.ui.panels), 0)
-        panel = server.RHAPI.ui.panels[0]
+        panel = next(p for p in panels if p.name == 'test_panel')
         panel_match = (panel.name == 'test_panel' and \
                        panel.label == "Test Panel" and \
                        panel.page == 'test_page' and \
@@ -822,7 +822,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(panel_match, True)
 
         buttons = server.RHAPI.ui.register_quickbutton('test_panel', 'test_button', "Test Button", server.RHAPI.ui.register_quickbutton)
-        button = buttons[0]
+        button = next(b for b in buttons if b.name == 'test_button')
         button_match = (button.panel == 'test_panel' and \
                         button.name == 'test_button' and \
                         button.label == "Test Button" and \
@@ -900,6 +900,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(attr_match, True)
 
     def test_database_api(self):
+        server.RHAPI.db.pilot_add()
+        server.RHAPI.db.heat_add()
         self.client.emit('load_data', {'load_types': ['pilot_data']})
         ld_pilots = self.get_response('pilot_data')['pilots']
         db_pilots = server.RHAPI.db.pilots
@@ -984,7 +986,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(num_matched, len(db_heats))
 
         ld_heat['name'] = 'Test Name'
-        ld_heat['class_id'] = 1
+        ld_heat['class_id'] = server.RHAPI.db.raceclass_add(name='test class').id
         ld_heat['auto_frequency'] = False 
         new_heat = server.RHAPI.db.heat_add(name=ld_heat['name'], raceclass=ld_heat['class_id'], auto_frequency=ld_heat['auto_frequency'])
         self.assertNotEqual(new_heat, None)
@@ -996,7 +998,7 @@ class ServerTest(unittest.TestCase):
                    ld_heat['auto_frequency'] == db_heat.auto_frequency)
         self.assertEqual(db_heat_match, True)
         ld_heat['name'] = 'Test Name 2'
-        ld_heat['class_id'] = 2
+        ld_heat['class_id'] = server.RHAPI.db.raceclass_add(name='test class 2').id
         ld_heat['auto_frequency'] = True 
         new_heat2, race_list = server.RHAPI.db.heat_alter(new_heat.id, name=ld_heat['name'], raceclass=ld_heat['class_id'], auto_frequency=ld_heat['auto_frequency'])
 
@@ -1020,7 +1022,7 @@ class ServerTest(unittest.TestCase):
         slots = server.RHAPI.db.slots_by_heat(heat.id)
         server.RHAPI.db.slot_alter(slots[0].id, pilot=pilot.id)
         server.RHAPI.race.heat = heat.id
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
         self.addCleanup(server.RHAPI.db.races_clear)  # leaves the heat, pilot and format deletable by later tests
@@ -1118,25 +1120,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(os.listdir(temp_dir), [])
 
     def test_race_api(self):
-        server.RHAPI.db.heat_add()
+        heat = server.RHAPI.db.heat_add()
         server.RHAPI.race.heat = None
         self.assertEqual(server.RHAPI.race.heat, None)
-        server.RHAPI.race.heat = 1
-        self.assertEqual(server.RHAPI.race.heat, 1)
+        server.RHAPI.race.heat = heat.id
+        self.assertEqual(server.RHAPI.race.heat, heat.id)
 
     def test_attributes(self):
         # Ensure there is a stored pilot, heat, class, and race
-        server.RHAPI.db.pilot_add()
-        server.RHAPI.db.heat_add()
-        server.RHAPI.db.raceclass_add(name='test class')
-        server.RaceContext.race.stage(immediate=True)
+        pilot = server.RHAPI.db.pilot_add()
+        heat = server.RHAPI.db.heat_add()
+        raceclass = server.RHAPI.db.raceclass_add(name='test class')
+        server.RHAPI.db.slot_alter(server.RHAPI.db.slots_by_heat(heat.id)[0].id, pilot=pilot.id)
+        server.RHAPI.race.heat = heat.id
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
-
-        pilot = server.RHAPI.db.pilots[0]
-        heat = server.RHAPI.db.heats[0]
-        raceclass = server.RHAPI.db.raceclasses[0]
-        race = server.RHAPI.db.races[0]
+        self.addCleanup(server.RHAPI.db.races_clear)
+        race = server.RHAPI.db.races[-1]
         format = server.RHAPI.db.raceformats[0]
 
         server.RHAPI.db.pilot_alter(pilot.id, attributes={'test_attribute': 'test-pilot-attr'})
@@ -1181,7 +1182,7 @@ class ServerTest(unittest.TestCase):
         slots = server.RHAPI.db.slots_by_heat(heat.id)
         server.RHAPI.db.slot_alter(slots[0].id, pilot=pilot.id)
         server.RHAPI.race.heat = heat.id
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
 
@@ -1257,7 +1258,7 @@ class ServerTest(unittest.TestCase):
         server.RHAPI.db.slot_alter(server.RHAPI.db.slots_by_heat(heat.id)[0].id, pilot=pilot.id)
         server.RHAPI.race.raceformat = server.RHAPI.db.raceformat_add(name='no time limit', unlimited_time=1).id
         server.RHAPI.race.heat = heat.id
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
         race = server.RHAPI.db.races[-1]
@@ -1292,7 +1293,7 @@ class ServerTest(unittest.TestCase):
     def start_race_with_lap(self):
         '''Running race with seat 0 at EnterAt/ExitAt 120/115, one lap at 35 s and the three-pass history.'''
         race = server.RaceContext.race
-        race.stage(immediate=True)
+        self.stage_race()
         for _ in range(100):
             if race.race_status == RaceStatus.RACING:
                 break
@@ -1310,7 +1311,7 @@ class ServerTest(unittest.TestCase):
 
     def save_race_for_results(self):
         self.auto_adjust_heat()
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
         self.addCleanup(server.RHAPI.db.races_clear)
@@ -1399,7 +1400,7 @@ class ServerTest(unittest.TestCase):
 
     def test_pilotrun_auto_adjust(self):
         self.auto_adjust_heat()
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
         race = server.RHAPI.db.races[-1]
@@ -1655,7 +1656,7 @@ class ServerTest(unittest.TestCase):
         slots = server.RHAPI.db.slots_by_heat(heat.id)
         server.RHAPI.db.slot_alter(slots[0].id, pilot=pilot.id)
         server.RHAPI.race.heat = heat.id
-        server.RaceContext.race.stage(immediate=True)
+        self.stage_race()
         server.RHAPI.race.stop()
         server.RHAPI.race.save()
 

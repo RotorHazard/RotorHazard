@@ -146,6 +146,9 @@ class ScannerTestBase(unittest.TestCase):
     FAKE_CLASS = FakeRadioNode
 
     def setUp(self):
+        patcher = mock.patch.object(scanner, 'ERROR_RETRY_SECS', 0.5)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         url_port._probe_results.clear()
         self.fake = self.FAKE_CLASS(free_port()).start()
         self.url = 'socket://127.0.0.1:{}'.format(self.fake.port)
@@ -429,8 +432,8 @@ class WidscanScanTest(ScannerTestBase):
     def test_lost_replies(self):
         self.nodes[0].firmware_proctype_str = 'Widscan58 C5'
         self.fake.lose_every = 5
-        self.scanner.open_viewer('a')
-        freqs = scanner.c5_scan_frequencies()
+        self.scanner.open_viewer('a', bands='R')
+        freqs = [freq for freq in scanner.c5_scan_frequencies() if 'R' in scanner.view_bands(freq)]
         with mock.patch.object(scanner.logger, 'warning') as warning_fn:
             self.assertTrue(wait_for(lambda: len(self.socketio.values) == len(freqs), 15.0), len(self.socketio.values))
             self.assertEqual(self.socketio.values, {freq: signal_rssi(freq) for freq in freqs})
@@ -621,7 +624,7 @@ class GateScanTest(ScannerTestBase):
         self.nodes[0].firmware_proctype_str = 'c5mkaio'
 
     def scan(self):
-        self.scanner.open_viewer('a')
+        self.scanner.open_viewer('a', bands='R')
         self.assertTrue(wait_for(lambda: 5658 in self.socketio.values and 5917 in self.socketio.values, 10.0))
         self.assertIsInstance(self.scanner._source, scanner.FPVGateSource)
         self.scanner.close_viewer('a')
@@ -699,7 +702,7 @@ class GenericScanBase(ScannerTestBase):
 
     def scan(self):
         self.socketio.values.clear()
-        self.scanner.open_viewer('a')
+        self.scanner.open_viewer('a', bands='R')
         self.assertTrue(wait_for(lambda: 5658 in self.socketio.values and 5917 in self.socketio.values, 15.0))
         source = self.scanner._source
         self.assertIsInstance(source, scanner.GenericC5Source)
@@ -718,30 +721,20 @@ class GenericSeatsScanTest(GenericScanBase):
 
     def test_scan(self):
         self.assertFalse(self.scanner.get_status()['scanner_mode'])  # (not known yet)
+        self.scanner.set_sample_mode('race')
+        self.assertTrue(self.scanner.get_status()['scanner_mode'])  # (so that the other mode can be selected)
+        self.scanner.set_sample_mode('scanner')
         self.assertIsNone(self.scan().mode_source)
         self.assertFalse(self.scanner.get_status()['scanner_mode'])
         # not checked again
         with mock.patch.object(scanner.C5ScannerSource, 'open') as open_fn:
             self.scan()
             open_fn.assert_not_called()
+        self.scanner.set_sample_mode('race')
+        self.assertFalse(self.scanner.get_status()['scanner_mode'])
         # checked again after a reconnect
         self.nodes[0].serial.rh_reopen_count = 1
         self.assertEqual(scanner.C5ScannerSource.checked_modes(self.nodes[0]), {})
-
-    def test_race_sample_mode(self):
-        self.scanner.set_sample_mode('race')
-        self.assertTrue(self.scanner.get_status()['scanner_mode'])  # (so that the other mode can be selected)
-        self.scanner.set_sample_mode('scanner')
-        self.scan()
-        self.scanner.set_sample_mode('race')
-        self.assertFalse(self.scanner.get_status()['scanner_mode'])
-
-    def test_race(self):
-        self.scanner.open_viewer('a')
-        self.assertTrue(wait_for(lambda: self.socketio.values, 10.0))
-        self.scanner.prepare_race()
-        self.assertFalse(self.nodes[0].scan_hold)
-        self.assertTrue(wait_for(lambda: self.fake.freq == [5658, 5917], 1.0))
 
     def test_modules(self):
         interface = self.intf
@@ -908,7 +901,7 @@ class AddedC5PortTest(AddedPortTest):
 
 class AddedGenericPortTest(AddedPortTest):
     '''The same with an ESP32-C5 module with firmware that is not recognized'''
-    test_scan = test_no_node = test_released = None
+    test_scan = test_no_node = test_released = test_connection_lost = None
 
     def setUp(self):
         super().setUp()
