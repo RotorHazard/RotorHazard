@@ -45,7 +45,7 @@ class RHData():
         self._DB_FILE_NAME = DB_FILE_NAME
         self._DB_BKP_DIR_NAME = DB_BKP_DIR_NAME
         self._has_deleted_races = None  # whether deleted races are kept; None until checked
-        self.race_reset_count = 0
+        self.race_reset_count = 0  # number of times saved races were cleared or deleted
         self._filters = RaceContext.filters
 
     def __(self, *args, **kwargs):
@@ -1785,9 +1785,11 @@ class RHData():
 
         # cache rebuild
         logger.debug('Building Heat {} results'.format(heat.id))
+        reset_count = self.race_reset_count
         build = Results.build_leaderboard_heat(self._racecontext, heat)
 
-        self.set_results_heat(heat, token, build)
+        if reset_count == self.race_reset_count:  # don't cache if races were removed during the build
+            self.set_results_heat(heat, token, build)
         return build
 
     def set_results_heat(self, heat_or_id, token, results):
@@ -2287,8 +2289,10 @@ class RHData():
 
         # cache rebuild
         logger.info('Building Class {} (id: {}) results'.format(race_class.display_name, race_class.id))
+        reset_count = self.race_reset_count
         build = Results.build_leaderboard_class(self._racecontext, race_class)
-        self.set_results_raceClass(race_class, token, build)
+        if reset_count == self.race_reset_count:  # don't cache if races were removed during the build
+            self.set_results_raceClass(race_class, token, build)
         return build
 
     def get_ranking_raceClass(self, raceClass_or_id):
@@ -2322,8 +2326,10 @@ class RHData():
 
         # cache rebuild
         logger.debug('Building Class {} ranking'.format(race_class.id))
+        reset_count = self.race_reset_count
         build = Results.calc_class_ranking_leaderboard(self._racecontext, class_id=race_class.id)
-        self.set_ranking_raceClass(race_class.id, token, build)
+        if reset_count == self.race_reset_count:  # don't cache if races were removed during the build
+            self.set_ranking_raceClass(race_class.id, token, build)
         return build
 
     def set_results_raceClass(self, raceClass_or_id, token, results):
@@ -3522,6 +3528,7 @@ class RHData():
             logger.exception('Unable to delete race {0}'.format(race_id))
             self.rollback()
             return False
+        self.race_reset_count += 1
         if deleted_race:
             self._has_deleted_races = True
 
@@ -3734,7 +3741,8 @@ class RHData():
                 build['meta']['primary_points'] = True
 
         if reset_count != self.race_reset_count:
-            return None  # Never write results back to a cleared race.
+            # races were removed during the build; leave the cache alone, with no result if this race is gone
+            return build if Database.SavedRaceMeta.query.filter_by(id=race.id).count() else None
         self.set_results_savedRaceMeta(race, token, build)
         return build
 

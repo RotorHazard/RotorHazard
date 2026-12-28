@@ -1348,6 +1348,55 @@ class ServerTest(unittest.TestCase):
     def test_clear_races_after_rounds_assembled(self):
         self.check_clear_during_results_build('get_results_event')
 
+    def check_delete_race_during_results_build(self, target, method):
+        '''One of a heat's two races is deleted once 'method' has run during a results build.'''
+        pilot = self.auto_adjust_heat()
+        heat_id = server.RHAPI.race.heat
+        raceclass = server.RHAPI.db.raceclass_add(name='delete during build', win_condition='last_heat_position')
+        server.RHAPI.db.heat_alter(heat_id, raceclass=raceclass.id)
+        self.addCleanup(server.RHAPI.db.races_clear)
+        for _ in range(2):
+            server.RHAPI.race.heat = heat_id
+            race, node = self.start_race_with_lap()
+            race.add_lap(node, race.start_time_monotonic + 65.0, LapSource.API)
+            server.RHAPI.race.stop()
+            server.RHAPI.race.save()
+        races = server.RHAPI.db.races_by_heat(heat_id)
+        self.assertEqual(len(races), 2)
+        with server.RaceContext.rhdata.get_db_session_handle():
+            server.RaceContext.rhdata.clear_results_all()
+        server.RaceContext.pagecache.set_valid(False)
+        original = getattr(target, method)
+        started, deleted = [], []
+
+        def delete_once(*args, **kwargs):
+            result = original(*args, **kwargs)
+            if not started:
+                started.append(True)
+                deleted.append(gevent.spawn(server.RHAPI.db.race_delete, races[1].id).get(timeout=5))
+            return result
+
+        with mock.patch.object(target, method, delete_once):
+            results = server.RHAPI.eventresults.results
+        self.assertEqual(deleted, [True])
+        self.assertEqual(len(results['heats'][heat_id]['rounds']), 1)
+        for leaderboard in (results['heats'][heat_id]['leaderboard'], results['classes'][raceclass.id]['leaderboard'],
+                            results['event_leaderboard']):
+            row = next(row for row in leaderboard['by_race_time'] if row['pilot_id'] == pilot.id)
+            self.assertEqual((row['starts'], row['laps']), (1, 1))
+
+    def test_delete_race_during_rounds_read(self):
+        self.check_delete_race_during_results_build(server.RaceContext.rhdata, 'get_savedRaceMetas_by_heat')
+
+    def test_delete_race_during_heat_results(self):
+        self.check_delete_race_during_results_build(server.Results, 'build_leaderboard_heat')
+
+    def test_delete_race_during_class_results(self):
+        self.check_delete_race_during_results_build(server.Results, 'build_leaderboard_class')
+
+    def test_delete_race_during_event_results(self):
+        self.check_delete_race_during_results_build(server.Results, 'build_leaderboard_event')
+
     def test_pilotrun_auto_adjust(self):
         self.auto_adjust_heat()
         server.RaceContext.race.stage(immediate=True)

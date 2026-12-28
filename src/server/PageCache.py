@@ -88,7 +88,7 @@ class PageCache:
                     break
         self._inUpdateCacheFlag = True
         try:
-            # A reset can remove races while this greenlet is assembling results.
+            # A reset or race delete can remove races while this greenlet is assembling results.
             # Finish the retry before letting waiting readers use the cache.
             rhdata = self._racecontext.rhdata
             while True:
@@ -96,7 +96,7 @@ class PageCache:
                 try:
                     uc_result = self._do_update_cache(reset_count)
                 except NoResultFound:
-                    # Only retry a missing row if races were cleared during this build.
+                    # Only retry a missing row if races were removed during this build.
                     if reset_count == rhdata.race_reset_count:
                         raise
                 else:
@@ -116,6 +116,10 @@ class PageCache:
             'start': monotonic()
         }
         logger.debug('T%d: Result data build started', timing['start'])
+
+        def races_removed():
+            # objects already loaded may be out of date, so results built from them must not be cached
+            return reset_count != self._racecontext.rhdata.race_reset_count
 
         error_flag = False
         results = None
@@ -192,6 +196,8 @@ class PageCache:
                             'leaderboard': results
                         })
 
+                    if races_removed():
+                        return False
                     results = self._racecontext.rhdata.get_results_heat(heat)
                     heats[heat.id] = {
                         'heat_id': heat.id,
@@ -223,7 +229,11 @@ class PageCache:
             gevent.sleep(0.001)
             current_classes = {}
             for race_class in self._racecontext.rhdata.get_raceClasses():
+                if races_removed():
+                    return False
                 results = self._racecontext.rhdata.get_results_raceClass(race_class)
+                if races_removed():
+                    return False
                 ranking = self._racecontext.rhdata.get_ranking_raceClass(race_class)
                 current_class = {}
                 current_class['id'] = race_class.id
@@ -238,6 +248,8 @@ class PageCache:
             logger.debug('T%d: results by class assembled in %.3fs', timing['start'], timing['event'] - timing['by_class'])
 
             gevent.sleep(0.001)
+            if races_removed():
+                return False
             results = self._racecontext.rhdata.get_results_event()
 
             timing['event_end'] = monotonic()
@@ -251,7 +263,7 @@ class PageCache:
                 'consecutives_count': self._racecontext.rhdata.get_optionInt('consecutivesCount', 3)
             }
 
-            if reset_count != self._racecontext.rhdata.race_reset_count:
+            if races_removed():
                 return False
 
             self.set_cache(payload)

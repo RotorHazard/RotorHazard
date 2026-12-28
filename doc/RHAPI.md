@@ -1067,7 +1067,7 @@ Delete a saved race with its pilot runs, laps, splits and attributes. Other roun
 - `keep_copy` _(optional)_ (boolean): Keep a copy of the race that can be restored
 
 #### db.races_clear()
-Clear all saved and deleted races. The next read of `eventresults.results` rebuilds the results without the cleared races. No return value.
+Delete all saved races and all deleted-race copies. The next read of `eventresults.results` rebuilds the results without them. No return value.
 
 
 ### Deleted Races
