@@ -1,0 +1,38 @@
+name: Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag or commit to build (blank for the branch selected above)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build installer
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+        run: python tools/win_installer/build_installer.py --build-dir "$env:RUNNER_TEMP/rh_build" "$env:BUILD_REF"
+      - name: Get installer name
+        id: installer
+        run: |
+          $setup = Get-Item "$env:RUNNER_TEMP/rh_build/output/*.exe"
+          "name=$($setup.BaseName)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: ${{ runner.temp }}/rh_build/output/
+          if-no-files-found: error
+          compression-level: 0
