@@ -64,6 +64,10 @@ class FakeNode:
         self.running = False
         for sock in [self.listener] + self.conns:
             try:
+                sock.shutdown(socket.SHUT_RDWR)  # (on Linux 'close()' does not end a call waiting in another thread)
+            except OSError:
+                pass
+            try:
                 sock.close()
             except OSError:
                 pass
