@@ -50,7 +50,7 @@ python -m unittest test_server test_frequencies test_Sensors test_RH_GPIO
 - Package pins are duplicated in `src/server/requirements.txt` (Raspberry Pi) and `src/server/reqsNonPi.txt` (other systems); a version change must be made in both
 - Code should pass PyLint as described in `doc/Development.md` (`tools/pylintchk`, `tools/pylintchkw`)
 - `RHAPI.py` has no docstrings; the plugin API is documented in `doc/RHAPI.md`, and any API change (new function, parameter or behavior) must update it
-- User-facing text goes through the translation function `__()` (server) so it can be translated in `src/server/language.json`
+- User-facing text goes through the translation function `__()` (server) so it can be translated in `src/server/translations/<lang-id>.json` (one file per language)
 - Server code runs under gevent with monkey patching: use `gevent.sleep()`/`gevent.spawn()` in server code, and avoid blocking calls in socket handlers
 - Frontend (`templates`, `static`): pages must work offline, so load nothing from a CDN and add no new frameworks; escape user-entered text such as pilot names
 
