@@ -1,0 +1,70 @@
+name: Linux Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag or commit to build (blank for the branch selected above)'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      name: ${{ steps.installer.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build installer
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+        run: python tools/linux_installer/build_linux_installer.py --build-dir "$RUNNER_TEMP/rh_build" ${BUILD_REF:+"$BUILD_REF"}
+      - name: Get installer name
+        id: installer
+        run: echo "name=$(basename "$RUNNER_TEMP"/rh_build/output/*.run .run)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: ${{ runner.temp }}/rh_build/output/
+          if-no-files-found: error
+          compression-level: 0
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ['service', 'debian:stable', 'ubuntu:22.04', 'fedora:latest']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: installer
+      - name: Test with all options
+        if: matrix.system == 'service'
+        run: |
+          sudo sh tools/linux_installer/test_user.sh
+          sudo cp -r installer tools/linux_installer/test_install.sh /home/rhtest/
+          sudo chown -R rhtest: /home/rhtest
+          sudo -iu rhtest sh -c 'sh ~/test_install.sh ~/installer/*.run service'
+      - name: Test in a container without a network connection
+        if: matrix.system != 'service'
+        run: |
+          chmod -R a+rX installer tools/linux_installer
+          docker run -d --name test --network none -v "$PWD/installer:/installer:ro" -v "$PWD/tools/linux_installer:/test:ro" \
+            "$SYSTEM" sleep 900
+          docker exec test useradd -m rhtest
+          docker exec -u rhtest -e HOME=/home/rhtest test sh -c 'sh /test/test_install.sh /installer/*.run app'

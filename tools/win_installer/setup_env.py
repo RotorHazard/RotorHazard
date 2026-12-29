@@ -1,4 +1,5 @@
-'''Prepares an installed RotorHazard server to run; started by the Windows installer with the bundled Python.
+'''Prepares an installed RotorHazard server to run; started by the Windows or Linux installer with the
+bundled Python.
 
 Creates or updates the '.venv' virtual environment with the libraries in 'runtime/packages', without using the
 internet, and saves the data-directory location for the server. Libraries added by plugins are kept; if '.venv'
@@ -9,6 +10,7 @@ Usage: python setup_env.py --program-dir DIR --data-dir DIR
 
 import argparse
 import datetime
+import glob
 import importlib.metadata
 import os
 import re
@@ -18,7 +20,7 @@ import sys
 
 LOG_FILE_NAME = 'setup_env.log'
 SAVED_LIST_NAME = 'plugin_packages.txt'     # libraries to be put back into a new '.venv'
-CREATE_NO_WINDOW = 0x08000000
+CREATE_NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
 
 class SetupError(Exception):
@@ -33,7 +35,7 @@ class EnvSetup:
         self.runtime_dir = os.path.join(self.program_dir, 'runtime')
         self.packages_dir = os.path.join(self.runtime_dir, 'packages')
         self.venv_dir = os.path.join(self.program_dir, '.venv')
-        self.venv_python = os.path.join(self.venv_dir, 'Scripts', 'python.exe')
+        self.venv_python = os.path.join(self.venv_dir, *(('Scripts', 'python.exe') if os.name == 'nt' else ('bin', 'python')))
         self.saved_list_path = os.path.join(self.program_dir, SAVED_LIST_NAME)
         self.log_path = os.path.join(self.program_dir, LOG_FILE_NAME)
 
@@ -82,7 +84,8 @@ class EnvSetup:
         if os.path.exists(self.saved_list_path):
             with open(self.saved_list_path, encoding='utf-8') as f:
                 found = {self.normalize(line.split('==')[0]): line.strip() for line in f if line.strip()}
-        for dist in importlib.metadata.distributions(path=[os.path.join(self.venv_dir, 'Lib', 'site-packages')]):
+        lib_dirs = glob.glob(os.path.join(glob.escape(self.venv_dir), 'Lib' if os.name == 'nt' else 'lib/python*', 'site-packages'))
+        for dist in importlib.metadata.distributions(path=lib_dirs):
             name = dist.metadata['Name']
             if name and self.normalize(name) not in bundled | {'pip', 'setuptools'}:
                 found[self.normalize(name)] = '{}=={}'.format(name, dist.version)
