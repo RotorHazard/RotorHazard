@@ -1220,6 +1220,7 @@ var rotorhazard = {
 	display_laps_reversed: false, //shows race laps in reverse order
 	display_chan_freq: true, //shows node channel and frequency (Current Race page only)
 	hide_graphs: false, //hides RSSI graphs on Run page
+	spacebar_hotkey: true, //use spacebar to start, stop and save on the Run page
 	display_late_laps_cur: false, //shows "late" laps on Current Race page
 	band_scan_bands: 'R',  // band(s) shown on Band Scanner page: 'R', 'L' or 'LR', or 'freq' for a single frequency
 	band_scan_freq: '',  // single frequency for Band Scanner page, with its channel name (if not entered as a number): 'R1:5658' or ':5700'
@@ -1302,6 +1303,7 @@ var rotorhazard = {
 		{ name: 'rotorhazard.admin', getVal: function() {return rotorhazard.admin;}, setVal: function(val) {rotorhazard.admin = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.primaryPilot', getVal: function() {return rotorhazard.primaryPilot;}, setVal: function(val) {rotorhazard.primaryPilot = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.hide_graphs', getVal: function() {return rotorhazard.hide_graphs;}, setVal: function(val) {rotorhazard.hide_graphs = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.spacebar_hotkey', getVal: function() {return rotorhazard.spacebar_hotkey;}, setVal: function(val) {rotorhazard.spacebar_hotkey = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_lap_id', getVal: function() {return rotorhazard.display_lap_id;}, setVal: function(val) {rotorhazard.display_lap_id = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_time_start', getVal: function() {return rotorhazard.display_time_start;}, setVal: function(val) {rotorhazard.display_time_start = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_time_first_pass', getVal: function() {return rotorhazard.display_time_first_pass;}, setVal: function(val) {rotorhazard.display_time_first_pass = parseJsonStr(val);}, isAudio: false },
