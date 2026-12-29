@@ -519,7 +519,10 @@ def create_log_files_zip(logger, config_file, db_file, program_dir_str, outData=
                 if root == LOG_DIR_NAME:  # don't include sub-directories
                     for fname in files:
                         zip_file_obj.write(os.path.join(root, fname))
-            service_file = '/lib/systemd/system/rotorhazard.service'
+            # use service file in '/etc' if present (it overrides the one in '/lib')
+            service_file = '/etc/systemd/system/rotorhazard.service'
+            if not os.path.isfile(service_file):
+                service_file = '/lib/systemd/system/rotorhazard.service'
             try:
                 # include configuration, database, .bashrc, OS boot-config files, etc
                 if config_file and os.path.isfile(config_file):
