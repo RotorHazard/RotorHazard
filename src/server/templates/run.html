@@ -123,7 +123,7 @@
 		$('#display_time_start').prop("checked", rotorhazard.display_time_start);
 		$('#display_time_first_pass').prop("checked", rotorhazard.display_time_first_pass);
 		$('#display_laps_reversed').prop("checked", rotorhazard.display_laps_reversed);
-		$('#spacebar_hotkey').prop("checked", rotorhazard.spacebar_hotkey);
+		$('#require_hotkey_modifiers').prop("checked", rotorhazard.require_hotkey_modifiers);
 
 		if ('{{ getConfig('LED', 'ledBrightness') }}' != 'False') {
 			$('#set_led_brightness').val(brightness_logsl.position( {{ getConfig('LED', 'ledBrightness') }} ));
@@ -1422,8 +1422,8 @@
 			show_current_laps();
 		});
 
-		$('#spacebar_hotkey').change(function (event) {
-			rotorhazard.spacebar_hotkey = $(this).prop('checked');
+		$('#require_hotkey_modifiers').change(function (event) {
+			rotorhazard.require_hotkey_modifiers = $(this).prop('checked');
 			rotorhazard.saveData();
 		});
 
@@ -2098,82 +2098,58 @@
 			isTouchEvent = true;
 		});
 
-		$(document).on('keyup', function(e) {
-			// keyboard shortcutsz
-			switch (e.key) {
+		$(document).on('keydown keyup', function(e) {
+			const key = rotorhazard.getRaceHotkey(e)?.toLowerCase();
+			if (!key || document.getElementById('marshal-dialog').open || e.target.isContentEditable) {
+				return;
+			}
+			const target = $(e.target);
+			if (target.is('textarea, input') && !target.is(':checkbox, :radio, input[type="range"]')) {
+				return;
+			}
+			// Leave plain Space available to toggle the focused control.
+			if (key === ' ' && !rotorhazard.require_hotkey_modifiers && target.is(':checkbox, :radio')) {
+				return;
+			}
+			if (target.is('select') && !(target.is('#set_current_heat, #set_race_format') && ['s', 'z', ' '].includes(key))) {
+				return;
+			}
+			switch (key) {
 				case "s":
-				case "S":
-					if (!document.getElementById('marshal-dialog').open) {
-						if ( this !== event.target && event.target.id !== "set_current_heat"
-							&& event.target.id !== "set_race_format"
-							&& ( /textarea|select/i.test( event.target.nodeName )
-							 || event.target.type === "text") ) {
-							return;
-						}
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// race schedule: s
-							$('#schedule_race').trigger('click');
-						}
-					}
+					$('#schedule_race:enabled').trigger('click');
 					break;
 				case "z":
-				case "Z":
-					if (!document.getElementById('marshal-dialog').open) {
-						if ( this !== event.target && event.target.id !== "set_current_heat"
-							&& event.target.id !== "set_race_format"
-							&& ( /textarea|select/i.test( event.target.nodeName )
-							 || event.target.type === "text") ) {
-							return;
-						}
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// race start: z
-							$('#start_race').trigger('click');
-						}
-					}
+					$('#start_race').trigger('click');
 					break;
 				case "x":
-				case "X":
-					if (!document.getElementById('marshal-dialog').open) {
-						if ( this !== event.target
-							&& ( /textarea|select/i.test( event.target.nodeName )
-							 || event.target.type === "text") ) {
-							return;
-						}
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// race stop: x
-							$('#cancel_schedule_race').trigger('click');
-							$('#stop_race').trigger('click');
-						}
-					}
+					$('#cancel_schedule_race').trigger('click');
+					$('#stop_race').trigger('click');
 					break;
 				case "c":
-				case "C":
-					if (!document.getElementById('marshal-dialog').open) {
-						if ( this !== event.target
-							&& ( /textarea|select/i.test( event.target.nodeName )
-							 || event.target.type === "text") ) {
-							return;
-						}
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// save laps: c
-							$('#save_laps').trigger('click');
-						}
-					}
+					$('#save_laps').trigger('click');
 					break;
 				case "v":
-				case "V":
-					if (!document.getElementById('marshal-dialog').open) {
-						if ( this !== event.target
-							&& ( /textarea|select/i.test( event.target.nodeName )
-							 || event.target.type === "text") ) {
-							return;
-						}
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							// discard laps: v
-							$('#discard_laps').trigger('click');
-						}
+					$('#discard_laps:enabled').trigger('click');
+					break;
+				case " ":
+					e.preventDefault();
+					// Holding Space must not stop a race that just started.
+					if (e.originalEvent?.repeat) {
+						return;
+					}
+					if (!$('#start_race').prop('disabled')) {
+						$('#start_race').trigger('click');
+					} else if (!$('#stop_race').prop('disabled')) {
+						$('#stop_race').trigger('click');
+					} else if (!$('#save_laps').prop('disabled')) {
+						$('#save_laps').trigger('click');
 					}
 					break;
+			}
+		});
+
+		$(document).on('keyup', function(e) {
+			switch (e.key) {
 				case "1":
 					if (!e.ctrlKey && e.altKey && !e.metaKey) {
 						// manual lap node 1: alt+1
@@ -2260,37 +2236,6 @@
 						if ($('#play_callout_9').length)
 							$('#play_callout_9').trigger('click');
 					}
-					break;
-			}
-		});
-
-		$(document).on('keydown', function(e) {
-			switch (e.key) {
-				case " ":
-					if (!rotorhazard.spacebar_hotkey || e.target.id === "spacebar_hotkey") {
-						return;
-					}
-					if (document.getElementById('marshal-dialog').open) {
-						return;
-					}
-					if ( this !== event.target && event.target.id !== "set_current_heat"
-						&& event.target.id !== "set_race_format"
-						&& ( /textarea|select/i.test( event.target.nodeName )
-						 || event.target.type === "text") ) {
-						return;
-					}
-					if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-						if (!($('#start_race').prop('disabled'))) {
-							$('#start_race').trigger('click');
-						}
-						else if (!($('#stop_race').prop('disabled'))) {
-							$('#stop_race').trigger('click');
-						}
-						else if (!($('#save_laps').prop('disabled'))) {
-							$('#save_laps').trigger('click');
-						}
-					}
-					e.preventDefault();  // consume key event
 					break;
 			}
 		});
@@ -2728,19 +2673,17 @@
 		});
 
 		// lap list hotkey
-		$(document).on('keyup', function(e) {
+		$(document).on('keydown keyup', function(e) {
 			// keyboard shortcuts
 			if (document.getElementById('marshal-dialog').open) {
-				if ($(e.target).is('input, textarea, select')) {
+				if ($(e.target).is('input, textarea, select') || e.target.isContentEditable) {
 					return;
 				}
-				switch (e.key) {
+				switch (rotorhazard.getRaceHotkey(e)) {
 					case 'Delete':
 					case 'Insert':
 					case 'x':
-						if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-							$('#m-laps tr.lap-highlighted button').trigger('click');
-						}
+						$('#m-laps tr.lap-highlighted button').trigger('click');
 						break;
 				}
 			}
@@ -3231,7 +3174,7 @@
 					{{ __('Keyboard Shortcuts') }}
 				</div>
 				<ul>
-					<li><label><input type="checkbox" id="spacebar_hotkey"> {{ __('Use spacebar to start, stop and save') }}</label></li>
+					<li><label><input type="checkbox" id="require_hotkey_modifiers"> {{ __('Require Ctrl+Alt for letter and spacebar shortcuts') }}</label></li>
 				</ul>
 			</li>
 		</ol>

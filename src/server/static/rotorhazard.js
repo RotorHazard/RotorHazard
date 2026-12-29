@@ -1220,7 +1220,7 @@ var rotorhazard = {
 	display_laps_reversed: false, //shows race laps in reverse order
 	display_chan_freq: true, //shows node channel and frequency (Current Race page only)
 	hide_graphs: false, //hides RSSI graphs on Run page
-	spacebar_hotkey: true, //use spacebar to start, stop and save on the Run page
+	require_hotkey_modifiers: false, //require Ctrl+Alt for character shortcuts on Run and Marshal
 	display_late_laps_cur: false, //shows "late" laps on Current Race page
 	band_scan_bands: 'R',  // band(s) shown on Band Scanner page: 'R', 'L' or 'LR', or 'freq' for a single frequency
 	band_scan_freq: '',  // single frequency for Band Scanner page, with its channel name (if not entered as a number): 'R1:5658' or ':5700'
@@ -1303,7 +1303,7 @@ var rotorhazard = {
 		{ name: 'rotorhazard.admin', getVal: function() {return rotorhazard.admin;}, setVal: function(val) {rotorhazard.admin = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.primaryPilot', getVal: function() {return rotorhazard.primaryPilot;}, setVal: function(val) {rotorhazard.primaryPilot = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.hide_graphs', getVal: function() {return rotorhazard.hide_graphs;}, setVal: function(val) {rotorhazard.hide_graphs = parseJsonStr(val);}, isAudio: false },
-		{ name: 'rotorhazard.spacebar_hotkey', getVal: function() {return rotorhazard.spacebar_hotkey;}, setVal: function(val) {rotorhazard.spacebar_hotkey = parseJsonStr(val);}, isAudio: false },
+		{ name: 'rotorhazard.require_hotkey_modifiers', getVal: function() {return rotorhazard.require_hotkey_modifiers;}, setVal: function(val) {rotorhazard.require_hotkey_modifiers = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_lap_id', getVal: function() {return rotorhazard.display_lap_id;}, setVal: function(val) {rotorhazard.display_lap_id = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_time_start', getVal: function() {return rotorhazard.display_time_start;}, setVal: function(val) {rotorhazard.display_time_start = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.display_time_first_pass', getVal: function() {return rotorhazard.display_time_first_pass;}, setVal: function(val) {rotorhazard.display_time_first_pass = parseJsonStr(val);}, isAudio: false },
@@ -1317,6 +1317,34 @@ var rotorhazard = {
 		{ name: 'rotorhazard.band_scan_sample_mode', getVal: function() {return rotorhazard.band_scan_sample_mode;}, setVal: function(val) {rotorhazard.band_scan_sample_mode = parseJsonStr(val);}, isAudio: false },
 		{ name: 'rotorhazard.band_scan_port', getVal: function() {return rotorhazard.band_scan_port;}, setVal: function(val) {rotorhazard.band_scan_port = parseJsonStr(val);}, isAudio: false }
 	],
+	getRaceHotkey: function(e) {
+		if (!e.key || e.metaKey || e.originalEvent?.isComposing) {
+			return;
+		}
+		if (this.require_hotkey_modifiers && e.key.length === 1) {
+			// Handle the chord on keydown in case Ctrl or Alt is released first.
+			if (e.type !== 'keydown' || !e.ctrlKey || !e.altKey) {
+				return;
+			}
+			// The Run page also needs repeated spaces to suppress native clicks.
+			if (e.code === 'Space' || e.key === ' ') {
+				return ' ';
+			}
+			if (e.originalEvent?.repeat) {
+				return;
+			}
+			// Option or AltGr may produce a symbol. Use the reported letter
+			// in that case, not the physical key position on a US keyboard.
+			if (!/^[a-z]$/i.test(e.key) && e.which >= 65 && e.which <= 90) {
+				return String.fromCharCode(e.which).toLowerCase();
+			}
+			return e.key.toLowerCase();
+		}
+		// Preserve the original timing for unmodified shortcuts.
+		if (!e.ctrlKey && !e.altKey && e.type === (e.key === ' ' ? 'keydown' : 'keyup')) {
+			return e.key;
+		}
+	},
 	saveData: function() {
 		if (!supportsLocalStorage()) {
 			return false;
@@ -2006,6 +2034,17 @@ function get_default_articulate_voice() {
 // restore local settings
 rotorhazard.voice_language = get_default_articulate_voice();  // set initial default voice
 rotorhazard.restoreData();
+
+// Keep open Run and Marshal tabs in sync before they save other settings.
+window.addEventListener('storage', function(event) {
+	if (event.key === 'rotorhazard.require_hotkey_modifiers') {
+		rotorhazard.require_hotkey_modifiers = event.newValue === 'true';
+		const checkbox = document.getElementById('require_hotkey_modifiers');
+		if (checkbox) {
+			checkbox.checked = rotorhazard.require_hotkey_modifiers;
+		}
+	}
+});
 
 // push settings into the speech plugin (so the audio-sliders settings are applied on all pages)
 if (typeof jQuery != 'undefined') {
