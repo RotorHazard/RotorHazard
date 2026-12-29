@@ -576,10 +576,13 @@ def render_index():
     return render_template('home.html')
 
 @APP.route('/first-run')
-@requires_auth
 def render_welcome():
     '''Route to first-run (admin) setup.'''
-    RaceContext.serverconfig.config_file_status = 1
+    if not AdminAuth.is_first_run_browser() and not AdminAuth.check_auth(RaceContext, request.authorization):
+        return authenticate()
+    if RaceContext.serverconfig.config_file_status == 0:
+        AdminAuth.set_first_run_browser()
+        RaceContext.serverconfig.config_file_status = 1
     return render_template('first-run.html')
 
 @APP.route('/event')

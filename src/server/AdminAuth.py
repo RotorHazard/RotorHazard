@@ -8,6 +8,7 @@
 #
 import functools
 import logging
+import secrets
 from flask import request, session
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,28 @@ def check_auth(racecontext, auth):
         Auth_succeeded_flag = True
         return True
     return False
+
+# identifies the browser that was shown the first-run page; changes when the server is restarted
+_first_run_token = secrets.token_hex(16)
+
+def set_first_run_browser():
+    '''Allows the current browser to use the first-run page without logging in.'''
+    session['first_run_token'] = _first_run_token
+
+def is_first_run_browser():
+    '''True if the current browser was shown the first-run page in first-run mode.'''
+    return session.get('first_run_token') == _first_run_token
+
+def is_first_run_event(args):
+    '''True if the current SocketIO event is a change offered on the first-run page, from the first-run browser.'''
+    if not is_first_run_browser():
+        return False
+    event_name = request.event['message']
+    if event_name == 'set_language':
+        return True
+    data = args[0] if args else None
+    return event_name == 'set_config' and isinstance(data, dict) and data.get('section') == 'SECRETS' and \
+            data.get('key') in ('ADMIN_USERNAME', 'ADMIN_PASSWORD')
 
 def socketio_auth_ok(racecontext):
     '''True if the current SocketIO connection passes the admin-auth check that guarded handlers apply.'''
@@ -92,6 +115,8 @@ def make_socketio_auth_guard(racecontext):
             if session.get('socketio_admin_auth'):
                 return f(*args, **kwargs)
             if not check_auth(racecontext, auth):
+                if is_first_run_event(args):
+                    return f(*args, **kwargs)
                 logger.warning("Rejected unauthenticated SocketIO event '%s' from %s",
                                 f.__name__, request.remote_addr)
                 racecontext.rhui.emit_priority_message(

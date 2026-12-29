@@ -329,6 +329,53 @@ class ServerTest(unittest.TestCase):
         resp = self.get_response('heartbeat')
         self.assertEqual(resp['frequency'][0], 5888)
 
+# first-run page
+
+    def test_first_run_page(self):
+        config = server.RaceContext.serverconfig
+        def send(client, event, data):
+            client.get_received()
+            client.emit(event, data)
+            return not any(item['name'] == 'priority_message' for item in client.get_received())
+        def set_config(client, key, value, section='SECRETS'):
+            return send(client, 'set_config', {'section': section, 'key': key, 'value': value})
+        # restore first-request flag afterward, as other tests add pages to the app
+        with mock.patch.object(server.APP, '_got_first_request', False), \
+             mock.patch.dict(server.APP.config, {'SECRET_KEY': 'test'}), \
+             mock.patch.object(config, 'config_file_status', 0), \
+             mock.patch.object(config, 'save_config'), \
+             mock.patch.dict(config.config['SECRETS'], {'ADMIN_USERNAME': 'admin', 'ADMIN_PASSWORD': 'rotorhazard'}), \
+             mock.patch.dict(config.config['UI']), mock.patch.dict(config.config['GENERAL']):
+            browser = server.APP.test_client()
+            self.assertEqual(browser.get('/first-run').status_code, 200)
+            client = server.SOCKET_IO.test_client(server.APP, flask_test_client=browser)
+            self.assertTrue(send(client, 'set_language', {'language': 'de'}))
+            self.assertEqual(config.get_item('UI', 'currentLanguage'), 'de')
+            self.assertEqual(browser.get('/first-run').status_code, 200)  # (page is reloaded after language change)
+            self.assertTrue(set_config(client, 'ADMIN_USERNAME', 'user1'))
+            self.assertTrue(set_config(client, 'ADMIN_PASSWORD', 'pass1'))
+            self.assertEqual(config.get_item('SECRETS', 'ADMIN_USERNAME'), 'user1')
+            self.assertEqual(config.get_item('SECRETS', 'ADMIN_PASSWORD'), 'pass1')
+
+            # other actions and pages need login
+            self.assertFalse(set_config(client, 'DEBUG', 'changed', 'GENERAL'))
+            self.assertNotEqual(config.get_item('GENERAL', 'DEBUG'), 'changed')
+            self.assertEqual(browser.get('/settings').status_code, 401)
+
+            # other browsers need login
+            browser2 = server.APP.test_client()
+            self.assertEqual(browser2.get('/first-run').status_code, 401)
+            client2 = server.SOCKET_IO.test_client(server.APP, flask_test_client=browser2)
+            self.assertFalse(set_config(client2, 'ADMIN_PASSWORD', 'pass2'))
+            self.assertFalse(send(client2, 'set_language', {'language': 'es'}))
+            self.assertEqual(config.get_item('SECRETS', 'ADMIN_PASSWORD'), 'pass1')
+            self.assertEqual(config.get_item('UI', 'currentLanguage'), 'de')
+
+            # permission ends when server is restarted
+            with mock.patch.object(server.AdminAuth, '_first_run_token', 'other'):
+                self.assertFalse(set_config(client, 'ADMIN_PASSWORD', 'pass3'))
+                self.assertEqual(browser.get('/first-run').status_code, 401)
+
 # system shutdown and reboot
 
     def check_system_power(self, event, allowed_flag, error_str):
