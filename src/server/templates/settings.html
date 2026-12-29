@@ -1082,14 +1082,36 @@
 
 		/* System */
 		$('button#shutdown_pi').click(function (event) {
-			socket.emit('shutdown_pi');
+			$.magnificPopup.close();
+			socket.emit('shutdown_pi', function (result) {
+				show_power_failed_popup(result, __('Unable to shut down the system'));
+			});
 		});
 
 		$('button#reboot_pi').click(function (event) {
-			socket.emit('reboot_pi');
+			$.magnificPopup.close();
+			socket.emit('reboot_pi', function (result) {
+				show_power_failed_popup(result, __('Unable to reboot the system'));
+			});
 		});
 
-		$('button#kill_server').click(function (event) {
+		// shows reason for failed shutdown/reboot and asks if server should be terminated
+		function show_power_failed_popup(result, message) {
+			if (result && result.error) {
+				$('#power_failed_message').text(message);
+				$('#power_failed_reason').text(result.error);
+				$('#power_failed_popup .cancel').toggle(!result.stopped);  // no cancel if server partly stopped
+				$.magnificPopup.close();
+				$.magnificPopup.open({
+					items: {
+						src: '#power_failed_popup'
+					},
+					type: 'inline'
+				});
+			}
+		}
+
+		$('button#kill_server, button#power_failed_kill').click(function (event) {
 			socket.emit('kill_server');
 		});
 
@@ -3126,6 +3148,17 @@
 			<div class="popup-content">
 				<p>{{ __('Reboot server hardware?') }}</p>
 				<p><button class="btn-danger" id="reboot_pi">{{ __('Reboot') }}</button>
+				<button class="cancel">{{ __('Cancel') }}</button></p>
+			</div>
+		</div>
+
+		<div id="power_failed_popup" class="priority-message-interrupt mfp-hide popup">
+			<h2>{{ __('Alert') }}</h2>
+			<div class="popup-content">
+				<p id="power_failed_message"></p>
+				<p><small id="power_failed_reason"></small></p>
+				<p>{{ __('Terminate RotorHazard server?') }}</p>
+				<p><button class="btn-danger" id="power_failed_kill">{{ __('Kill Server') }}</button>
 				<button class="cancel">{{ __('Cancel') }}</button></p>
 			</div>
 		</div>

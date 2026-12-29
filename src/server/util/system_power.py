@@ -8,6 +8,7 @@ import RHUtils
 logger = logging.getLogger(__name__)
 
 CHECK_TIMEOUT_SECS = 5
+COMMAND_TIMEOUT_SECS = 15
 
 METHOD_SYSTEMCTL = 'systemctl'  # permission via system login service
 METHOD_SUDO = 'sudo'            # permission via 'sudo' without password
@@ -62,13 +63,34 @@ def is_buttons_shown(config):
 # Returns the system command for shutdown (or reboot), or None if it should not be performed
 def get_command(config, reboot_flag=False):
     if RHUtils.is_sys_raspberry_pi():  # (not dependent on option, for hardware shutdown button)
-        return "sudo reboot now" if reboot_flag else "sudo shutdown now"
+        return "sudo -n reboot now" if reboot_flag else "sudo -n shutdown now"
     if not is_buttons_shown(config):
         return None
     if is_windows():
         return "shutdown /r /t 10" if reboot_flag else "shutdown /s /t 10"
     if is_linux():
         if get_linux_method() == METHOD_SYSTEMCTL:
-            return "systemctl reboot" if reboot_flag else "systemctl poweroff"
+            return "systemctl --no-ask-password reboot" if reboot_flag else "systemctl --no-ask-password poweroff"
         return "sudo -n shutdown -r now" if reboot_flag else "sudo -n shutdown now"
     return None
+
+# Returns True if system reports that shutdown/reboot command is allowed; False if not allowed or unable to check
+def is_command_allowed(system_cmd, reboot_flag=False):
+    args = system_cmd.split()
+    if args[0] == 'systemctl':
+        return _is_login_service_allowed('CanReboot' if reboot_flag else 'CanPowerOff')
+    if args[0] == 'sudo':  # 'sudo -n shutdown' or 'sudo -n reboot'
+        return _run_check(args[:3] + ['--help']) is not None  # (only displays help)
+    return False
+
+# Runs shutdown/reboot command; returns None if successful, or error-message string if not
+def run_command(system_cmd):
+    try:
+        proc = subprocess.Popen(system_cmd.split(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        output = proc.communicate(timeout=COMMAND_TIMEOUT_SECS)[0]
+    except (OSError, subprocess.SubprocessError) as ex:
+        return str(ex)
+    if proc.returncode == 0:
+        return None
+    return output.decode('utf-8', 'replace').strip() or "Command returned code {}".format(proc.returncode)

@@ -2388,53 +2388,57 @@ def on_generate_heats_v2(data):
     logger.error('Heat generator "{0}" not found'.format(generator))
     RaceContext.rhui.emit_priority_message(__('Heat generation failed. (See log)'), False, nobroadcast=True)
 
+def stop_for_system_power(reboot_flag):
+    '''Sends out notifications of system shutdown (or reboot) and stops background threads.'''
+    if RaceContext.cluster:
+        RaceContext.cluster.emit('reboot_pi' if reboot_flag else 'shutdown_pi')
+    RaceContext.rhui.emit_priority_message(__('Server is rebooting.') if reboot_flag else __('Server has shut down.'), \
+                                           True, caller='shutdown')
+    Events.trigger(Evt.SHUTDOWN)
+    if not reboot_flag:
+        RaceContext.interface.send_shutdown_started_message()
+    gevent.sleep(0.25)  # give messages a chance to transmit to secondary timers and node
+    stop_background_threads()
+    gevent.sleep(0.5)
+
+def do_system_power_command(reboot_flag=False):
+    '''Shuts down (or reboots) the system and stops the server. If the command fails then a dict is
+    returned with 'error' message, and 'stopped' flag set if background threads have been stopped.'''
+    action_str = 'reboot' if reboot_flag else 'shutdown'
+    system_cmd = system_power.get_command(RaceContext.serverconfig, reboot_flag)
+    stopped_flag = False
+    if system_cmd:
+        # if known to be allowed then stop things first, as system may end the server right after the command
+        if system_power.is_command_allowed(system_cmd, reboot_flag):
+            stop_for_system_power(reboot_flag)
+            stopped_flag = True
+        logger.info("Performing system {}".format(action_str))
+        logger.debug("Executing system command:  {}".format(system_cmd))
+        log.wait_for_queue_empty()
+        error_str = system_power.run_command(system_cmd)
+    else:
+        error_str = __('Not enabled on this system')
+    if error_str:
+        logger.warning("Unable to perform system {}: {}".format(action_str, error_str))
+        return {'error': error_str, 'stopped': stopped_flag}
+    if not stopped_flag:
+        stop_for_system_power(reboot_flag)
+    gevent.spawn(SOCKET_IO.stop)  # shut down flask http server
+    return None
+
 @SOCKET_IO.on('shutdown_pi')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
 def on_shutdown_pi(*args):
     '''Shutdown the system.'''
-    system_cmd = system_power.get_command(RaceContext.serverconfig)
-    if  RaceContext.interface.send_shutdown_started_message():
-        gevent.sleep(0.25)  # give shutdown-started message a chance to transmit to node
-    if RaceContext.cluster:
-        RaceContext.cluster.emit('shutdown_pi')
-    RaceContext.rhui.emit_priority_message(__('Server has shut down.'), True, caller='shutdown')
-    logger.info('Performing system shutdown')
-    Events.trigger(Evt.SHUTDOWN)
-    stop_background_threads()
-    gevent.sleep(0.5)
-    gevent.spawn(SOCKET_IO.stop)  # shut down flask http server
-    if system_cmd:
-        gevent.sleep(0.1)
-        logger.debug("Executing system command:  {}".format(system_cmd))
-        log.wait_for_queue_empty()
-        log.close_logging()
-        os.system(system_cmd)
-    else:
-        logger.warning("Not executing system shutdown command because not enabled on this system")
+    return do_system_power_command()
 
 @SOCKET_IO.on('reboot_pi')
 @requires_socketio_auth
 @catchLogExceptionsWrapper
 def on_reboot_pi(*args):
     '''Reboot the system.'''
-    system_cmd = system_power.get_command(RaceContext.serverconfig, True)
-    if RaceContext.cluster:
-        RaceContext.cluster.emit('reboot_pi')
-    RaceContext.rhui.emit_priority_message(__('Server is rebooting.'), True, caller='shutdown')
-    logger.info('Performing system reboot')
-    Events.trigger(Evt.SHUTDOWN)
-    stop_background_threads()
-    gevent.sleep(0.5)
-    gevent.spawn(SOCKET_IO.stop)  # shut down flask http server
-    if system_cmd:
-        gevent.sleep(0.1)
-        logger.debug("Executing system command:  {}".format(system_cmd))
-        log.wait_for_queue_empty()
-        log.close_logging()
-        os.system(system_cmd)
-    else:
-        logger.warning("Not executing system reboot command because not enabled on this system")
+    return do_system_power_command(True)
 
 @SOCKET_IO.on('restart_server')
 @requires_socketio_auth
@@ -4691,7 +4695,10 @@ def shutdown_button_released(longPressReachedFlag):
 
 def shutdown_button_long_press():
     logger.info("Detected shutdown button long press; performing shutdown now")
-    on_shutdown_pi()
+    result = on_shutdown_pi()
+    if result:  # shutdown failed
+        logger.error("Shutdown via button failed: {}".format(result['error']))
+        RaceContext.interface.send_shutdown_button_state(0)  # stop button-pressed flashing of node LED
 
 def _do_init_rh_interface():
     # configured serial ports present before the interface opens them

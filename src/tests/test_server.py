@@ -329,6 +329,49 @@ class ServerTest(unittest.TestCase):
         resp = self.get_response('heartbeat')
         self.assertEqual(resp['frequency'][0], 5888)
 
+# system shutdown and reboot
+
+    def check_system_power(self, event, allowed_flag, error_str):
+        calls = []
+        def run_command(cmd):
+            calls.append(cmd)
+            return error_str
+        with mock.patch.object(server.system_power, 'get_command', return_value='test-cmd'), \
+             mock.patch.object(server.system_power, 'is_command_allowed', return_value=allowed_flag), \
+             mock.patch.object(server.system_power, 'run_command', run_command), \
+             mock.patch.object(server, 'stop_background_threads', lambda: calls.append('threads')), \
+             mock.patch.object(server.SOCKET_IO, 'stop', lambda: calls.append('server')), \
+             mock.patch.object(server.Events, 'trigger'):
+            resp = self.client.emit(event, callback=True)
+            gevent.sleep(0.1)
+        return resp, calls
+
+    def test_system_power_failed(self):
+        for event in ('shutdown_pi', 'reboot_pi'):
+            resp, calls = self.check_system_power(event, False, 'not allowed')
+            self.assertEqual(resp, {'error': 'not allowed', 'stopped': False})
+            self.assertEqual(calls, ['test-cmd'])
+            resp, calls = self.check_system_power(event, True, 'failed')
+            self.assertEqual(resp, {'error': 'failed', 'stopped': True})
+            self.assertEqual(calls, ['threads', 'test-cmd'])
+
+    def test_system_power_not_enabled(self):
+        with mock.patch.object(server.system_power, 'get_command', return_value=None), \
+             mock.patch.object(server.system_power, 'run_command') as run_command, \
+             mock.patch.object(server, 'stop_background_threads') as stop_threads:
+            self.assertIn('error', self.client.emit('shutdown_pi', callback=True))
+        run_command.assert_not_called()
+        stop_threads.assert_not_called()
+
+    def test_system_power_ok(self):
+        for event in ('shutdown_pi', 'reboot_pi'):
+            resp, calls = self.check_system_power(event, True, None)
+            self.assertFalse(resp)
+            self.assertEqual(calls, ['threads', 'test-cmd', 'server'])
+            resp, calls = self.check_system_power(event, False, None)
+            self.assertFalse(resp)
+            self.assertEqual(calls, ['test-cmd', 'threads', 'server'])
+
 # trackside compatibility
 
     def test_trackside_get_pi_time(self):
