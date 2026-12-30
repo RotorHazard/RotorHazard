@@ -731,6 +731,30 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), expected)
                 self.assertEqual(calls[1], (calls[0][1], expected))
 
+    def test_default_frequencies_first_nodes(self):
+        rhdata = server.RaceContext.rhdata
+        self.assertEqual(rhdata.default_frequencies(6)['f'], [5658, 5695, 5760, 5800, 5880, 5917])
+        for num_nodes in (7, 8):
+            self.assertEqual(rhdata.default_frequencies(num_nodes)['f'], [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917])
+        self.assertEqual(rhdata.default_frequencies(9)['f'][8], server.RHUtils.FREQUENCY_ID_NONE)
+        r1367 = rhdata.default_frequencies(0)
+        changed = {'b': ['R', 'R', 'R', 'R'], 'c': [1, 3, 5, 7], 'f': [5658, 5732, 5806, 5880]}
+        profile_id = server.RHAPI.db.frequencyset_add().id
+        self.addCleanup(server.RHAPI.db.frequencyset_delete, profile_id)
+        self.addCleanup(rhdata.set_option, 'profileNoNodesFlag', False)
+        for flag, num_nodes, freqs, result in ((True, 8, r1367, rhdata.default_frequencies(8)), (True, 4, r1367, r1367), \
+                                               (True, 8, changed, changed), (False, 8, r1367, r1367)):
+            rhdata.alter_profile({'profile_id': profile_id, 'frequencies': freqs})  # (adds disabled seats)
+            rhdata.set_option('profileNoNodesFlag', flag)
+            with mock.patch.object(server.RaceContext.race, 'num_nodes', 0):
+                rhdata.update_default_frequencies()  # (no change until there are nodes)
+            self.assertEqual(rhdata.get_optionInt('profileNoNodesFlag'), int(flag))
+            with mock.patch.object(server.RaceContext.race, 'num_nodes', num_nodes):
+                rhdata.update_default_frequencies()
+            new_freqs = json.loads(rhdata.get_profile(profile_id).frequencies)['f']
+            self.assertEqual([freq for freq in new_freqs if freq], result['f'])
+            self.assertEqual(rhdata.get_optionInt('profileNoNodesFlag'), 0)
+
     def test_mock_nodes_change_without_restart(self):
         serverstate = server.RaceContext.serverstate
         gen_config = server.RaceContext.serverconfig.config['GENERAL']

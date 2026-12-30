@@ -146,10 +146,10 @@ class RHData():
             self.reset_heats()
         self.reset_raceClasses()
         self.reset_pilots()
-        self.reset_profiles()
         # (if older DB then co-op race formats will be added after recovery)
         self.reset_raceFormats(migrateDbApi is None or migrateDbApi >= 46)
         self.reset_options()
+        self.reset_profiles()  # (after options are cleared, as it sets options)
 
     def reset_all(self, nofill=False, migrateDbApi=None):
         try:
@@ -755,6 +755,7 @@ class RHData():
                             'exit_ats': json.dumps({'v': [None for _i in range(max(self._racecontext.race.num_nodes,8))]}),
                             'f_ratio': None
                         })
+                    self.set_option("profileNoNodesFlag", False)
 
                 # restore options
                 if options_query_data:
@@ -872,22 +873,30 @@ class RHData():
 
         return recover_status
 
-    def default_frequencies(self):
-        '''Set node frequencies, R1367 for 4, IMD6C+ for 5+.'''
-        if self._racecontext.race.num_nodes < 5:
+    def default_frequencies(self, num_nodes=None):
+        '''Returns default node frequencies: R1367 for up to 4 nodes, IMD6C for 5-6, Raceband 8 for 7+.'''
+        if num_nodes is None:
+            num_nodes = self._racecontext.race.num_nodes
+        if num_nodes < 5:
             freqs = {
                 'b': ['R', 'R', 'R', 'R'],
                 'c': [1, 3, 6, 7],
                 'f': [5658, 5732, 5843, 5880]
             }
-        else:
+        elif num_nodes < 7:
             freqs = {
                 'b': ['R', 'R', 'F', 'F', 'R', 'R'],
                 'c': [1, 2, 2, 4, 7, 8],
                 'f': [5658, 5695, 5760, 5800, 5880, 5917]
             }
+        else:
+            freqs = {
+                'b': ['R', 'R', 'R', 'R', 'R', 'R', 'R', 'R'],
+                'c': [1, 2, 3, 4, 5, 6, 7, 8],
+                'f': [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]
+            }
 
-        while self._racecontext.race.num_nodes > len(freqs['f']):
+        while num_nodes > len(freqs['f']):
             freqs['b'].append(None)
             freqs['c'].append(None)
             freqs['f'].append(RHUtils.FREQUENCY_ID_NONE)
@@ -2697,8 +2706,26 @@ class RHData():
             })
 
         self.set_option("currentProfile", self.get_first_profile().id)
+        self.set_option("profileNoNodesFlag", self._racecontext.race.num_nodes == 0)
         logger.info("Database set default profiles")
         return True
+
+    def update_default_frequencies(self):
+        '''Sets default frequencies for the current number of nodes, if profiles were created when there
+           were no nodes; profiles with changed frequencies are left as is'''
+        num_nodes = self._racecontext.race.num_nodes
+        if num_nodes > 0 and self.get_optionInt("profileNoNodesFlag"):
+            old_freqs = self.default_frequencies(0)
+            old_len = len(old_freqs['f'])
+            new_freqs = self.default_frequencies()
+            if new_freqs != old_freqs:
+                for profile in self.get_profiles():
+                    freqs = json.loads(profile.frequencies)
+                    # compare values (ignoring any disabled seats added at the end)
+                    if all(freqs[key][:old_len] == old_freqs[key] for key in old_freqs) and not any(freqs['f'][old_len:]):
+                        self.alter_profile({'profile_id': profile.id, 'frequencies': new_freqs})
+                        logger.info("Set default frequencies for {} nodes in profile {}".format(num_nodes, profile.id))
+            self.set_option("profileNoNodesFlag", False)
 
     # Formats
     def resolve_raceFormat_from_raceFormat_or_id(self, raceFormat_or_id):
