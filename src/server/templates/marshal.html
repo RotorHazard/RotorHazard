@@ -945,18 +945,15 @@
 		});
 
 		// lap list hotkey
-		$(document).on('keyup', function(e) {
+		$(document).on('keydown keyup', function(e) {
 			// keyboard shortcuts, not applied while typing in a field
-			if ($(e.target).is('input, textarea, select')) {
+			if ($(e.target).is('input, textarea, select') || e.target.isContentEditable) {
 				return;
 			}
-			switch (e.key) {
+			switch (rotorhazard.getRaceHotkey(e)) {
 				case 'Delete':
 				case 'x':
-					if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-						// delete current lap toggle: z
-						$('#laps tr.lap-highlighted button').trigger('click');
-					}
+					$('#laps tr.lap-highlighted button').trigger('click');
 					break;
 			}
 		});

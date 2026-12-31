@@ -1968,6 +1968,12 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(freqs['b'][:2], ['R', None])
         self.assertEqual(freqs['c'][:2], [3, None])
 
+    def test_run_page_hotkey_modifier_setting(self):
+        # Use a request context so later tests can still register blueprints.
+        with server.APP.test_request_context('/run'):
+            page = server.render_run().get_data(as_text=True)
+        self.assertIn('type="checkbox" id="require_hotkey_modifiers"', page)
+
     def test_page_frequency_table(self):
         # rendered without a request, as a handled request stops later tests registering blueprints
         with server.APP.test_request_context('/'):
