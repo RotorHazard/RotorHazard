@@ -1983,6 +1983,64 @@ function confirm_restore_deleted_race(deleted_race_id, label, on_confirm=false) 
 	});
 }
 
+// copies the text of the given element to the clipboard; 'done_fn' is called with true if successful
+function copy_element_text(element, done_fn) {
+	function copy_selection() {
+		var range = document.createRange();
+		range.selectNodeContents(element);
+		var selection = window.getSelection();
+		selection.removeAllRanges();
+		selection.addRange(range);
+		var ok_flag = false;
+		try {
+			ok_flag = document.execCommand('copy');
+		} catch (ex) {
+		}
+		if (ok_flag) {
+			selection.removeAllRanges();
+		}  // (if not copied then text is left selected)
+		done_fn(ok_flag);
+	}
+	if (navigator.clipboard && window.isSecureContext) {
+		navigator.clipboard.writeText(element.textContent).then(function () { done_fn(true); }, copy_selection);
+	} else {  // clipboard API is not available on plain HTTP pages
+		copy_selection();
+	}
+}
+
+// shows popup with details about server and host system
+function show_server_details_popup() {
+	socket.emit('get_server_details', {}, function (text) {
+		if (!text) {
+			return;
+		}
+		var popup_el = $('<div class="popup server-details-popup">');
+		popup_el.append($('<h2>').text(__('Server Information')));
+		var content_el = $('<div class="popup-content">').appendTo(popup_el);
+		var text_el = $('<pre>').text(text).appendTo(content_el);
+		var copy_btn = $('<button type="button">').text(__('Copy Text')).on('click', function () {
+			copy_element_text(text_el[0], function (ok_flag) {
+				copy_btn.text(ok_flag ? __('Copied') : __('Unable to copy'));
+				setTimeout(function () { copy_btn.text(__('Copy Text')); }, 2000);
+			});
+		});
+		$('<p>')
+			.append(copy_btn)
+			.append(' ')
+			.append($('<button type="button" class="cancel">').text(__('Close')))
+			.appendTo(content_el);
+		$.magnificPopup.close();  // close 'About' popup
+		$.magnificPopup.open({
+			items: {
+				src: popup_el,
+				type: 'inline',
+			}
+		});
+	});
+}
+
+$(document).on('click', '#server-details-button', show_server_details_popup);
+
 function init_popup_generics() {
 	$('.open-mfp-popup').magnificPopup({
 		type:'inline',

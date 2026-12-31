@@ -197,6 +197,7 @@ from util.esp32_fwupd import Esp32Fwupd, FWUPD_TYPE_ESP32, ESP32_PORT_WAIT_SECS
 import util.node_modules as node_modules
 import util.SerialPortInfo as SerialPortInfo
 import util.system_power as system_power
+import util.server_details as server_details
 from interface_mapper import InterfaceMapper, InterfaceType
 
 # Events manager
@@ -541,6 +542,7 @@ def render_template(template_name_or_list, **context):
             'getConfig': RaceContext.serverconfig.get_item,
             '__': __,
             'Debug': RaceContext.serverconfig.get_item('GENERAL', 'DEBUG'),
+            'adminAuthFlag': AdminAuth.check_auth(RaceContext, request.authorization),
             'restart_flag': RaceContext.serverstate.restart_required
         })
         response = make_response(templating.render_template(template_name_or_list, **context))
@@ -3679,6 +3681,13 @@ def on_get_admin_password():
     '''
     emit('admin_password',
          {'password': RaceContext.serverconfig.get_item('SECRETS', 'ADMIN_PASSWORD')})
+
+@SOCKET_IO.on('get_server_details')
+@requires_socketio_credential_auth
+@catchLogExceptionsWrapper
+def on_get_server_details(*args):
+    '''Returns (via ack callback) text with details about the server and its host system.'''
+    return server_details.get_server_details_text(RaceContext, PROGRAM_DIR, DATA_DIR, DB_FILE_NAME)
 
 @SOCKET_IO.on('get_secondary_password')
 @requires_socketio_credential_auth

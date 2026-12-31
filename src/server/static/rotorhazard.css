@@ -743,6 +743,20 @@ dialog > button {
 	z-index: 100000;
 }
 
+/* 'More Info' popup with details about server and host */
+.popup.server-details-popup {
+	max-width: min(50em, calc(100% - 2rem));
+}
+
+.server-details-popup pre {
+	margin: 0 0 1rem;
+	max-height: 65vh;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
 .priority-message-interrupt {
 	border: solid 0.125em hsl(13.1, 64.6%, 37.6%);
 }

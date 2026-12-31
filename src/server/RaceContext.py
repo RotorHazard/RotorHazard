@@ -100,6 +100,7 @@ class ServerState:
     node_fw_versions = [None]
     node_fw_labels = [None]  # firmware versions as shown on the 'About' info (with processor type for ESP32 nodes)
     rhapi_version = None
+    no_nodes_connected = False  # True if no node hardware (mock nodes are not counted)
 
     # STATE
     interface_started = False
@@ -187,6 +188,9 @@ class ServerState:
                     else:
                         node_api_levels = [node_api_level]
 
+        self.no_nodes_connected = not info_node and \
+                    all(node.provider_type == InterfaceType.MOCK for node in self._racecontext.interface.nodes)
+
         self.node_api_match = node_api_match
         self.node_api_lowest = node_api_lowest
         self.node_api_levels = node_api_levels
@@ -238,6 +242,12 @@ class ServerState:
         html_output += "<li>" + self._racecontext.language.__("Version") + ": " + str(self.release_version) + "</li>"
 
         html_output += "<li>" + self._racecontext.language.__("Server API") + ": " + str(self.server_api_version) + "</li>"
+
+        if self.no_nodes_connected:
+            html_output += "<li>" + self._racecontext.language.__("Node") + ": " + \
+                           self._racecontext.language.__("None connected") + "</li>"
+            self._info_html = html_output + "</ul>"
+            return
 
         # Node API
         html_output += "<li>" + self._racecontext.language.__("Node API") + ": "

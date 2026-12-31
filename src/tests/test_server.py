@@ -731,6 +731,81 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(config.get_item('GENERAL', 'SERIAL_PORTS'), expected)
                 self.assertEqual(calls[1], (calls[0][1], expected))
 
+    def test_about_info_nodes(self):
+        state = server.RaceContext.serverstate
+        self.addCleanup(state.build_info)
+        interface_type = type(server.RaceContext.interface)
+        def get_html(nodes, info_node=None):
+            rh_intf = mock.Mock(nodes=nodes)
+            rh_intf.get_info_node_obj.return_value = info_node
+            with mock.patch.object(interface_type, 'nodes', new_callable=mock.PropertyMock, return_value=nodes), \
+                    mock.patch.object(interface_type, 'mapped_interfaces', new_callable=mock.PropertyMock, \
+                                      return_value=[mock.Mock(type=server.InterfaceType.RH, interface=rh_intf)]):
+                state.build_info()
+            return state.info_html
+        for nodes in ([], [mock.Mock(provider_type=server.InterfaceType.MOCK)]):
+            html = get_html(nodes)
+            self.assertIn('Node: None connected', html)
+            self.assertNotIn('Node API', html)
+            self.assertNotIn('Node Update Available', html)
+        node = mock.Mock(provider_type=server.InterfaceType.RH, api_level=30, firmware_version_str='1.1.0', \
+                         firmware_proctype_str='STM32F1', multi_node_index=-1)
+        # one node, and node board without receiver modules
+        for nodes in ([node], []):
+            html = get_html(nodes, node)
+            self.assertNotIn('None connected', html)
+            self.assertIn('Node API: 30', html)
+            self.assertIn('Node Version: 1.1.0', html)
+            self.assertIn('Node Update Available', html)
+
+    def test_server_details(self):
+        text = self.client.emit('get_server_details', {}, callback=True)
+        self.assertIn('Version: ' + server.RELEASE_VERSION, text)
+        self.assertIn('Python version: ' + server.RHUtils.getPythonVersionStr(), text)
+        self.assertIn('Node 1-8: mock', text)
+        self.assertIn('Memory: ', text)
+        self.assertIn('RotorHazard installer used: No', text)
+        with tempfile.TemporaryDirectory() as root_dir:
+            os.mkdir(os.path.join(root_dir, 'runtime'))
+            info_path = os.path.join(root_dir, 'runtime', 'build_info.json')
+            def get_text():
+                return server.server_details.get_server_details_text(server.RaceContext, \
+                                os.path.join(root_dir, 'src', 'server'), server.DATA_DIR, server.DB_FILE_NAME)
+            with open(info_path, 'w') as f:
+                json.dump({'version': '4.6.0', 'commit': '0123456789abcdef', 'built': '2026-12-31 01:02:03 UTC'}, f)
+            inst_text = get_text()
+            for line in ('RotorHazard installer used: Yes', 'Installer version: 4.6.0 (commit 01234567)', \
+                         'Installer built: 2026-12-31 01:02:03 UTC', 'Installer Python: Included with installer'):
+                self.assertIn(line + '\n', inst_text)
+            with open(os.path.join(root_dir, 'existing_python.txt'), 'w') as f:
+                f.write('python')
+            with open(info_path, 'w') as f:
+                f.write('{')  # (unreadable)
+            inst_text = get_text()
+            self.assertIn('RotorHazard installer used: Yes', inst_text)
+            self.assertNotIn('Installer version', inst_text)
+            self.assertIn('Installer Python: Existing Python kept', inst_text)
+        # nodes of multi-node module (only first one has processor type)
+        nodes = [mock.Mock(provider_type=server.InterfaceType.RH, api_level=36, firmware_version_str='0.9.3', \
+                           firmware_proctype_str=proctype) for proctype in ['Widscan58 c5'] + [None] * 7]
+        for node in nodes:
+            node.serial.port = 'COM27'
+        self.assertEqual(server.server_details.get_nodes_info(mock.Mock(nodes=nodes)), \
+                         [('1-8', 'COM27, Widscan58 c5, firmware 0.9.3, API 36')])
+        def get_page(auth=None):
+            with server.APP.test_request_context('/results', auth=auth):
+                return server.render_template('results.html').get_data(as_text=True)
+        self.assertIn('server-details-button', get_page())
+        # button and details not available without admin authentication
+        secrets = server.RaceContext.serverconfig.config['SECRETS']
+        with mock.patch.dict(secrets, {'ADMIN_USERNAME': 'user1', 'ADMIN_PASSWORD': 'test1'}), \
+                mock.patch.object(server.RaceContext.serverconfig, 'config_file_status', 1):
+            self.assertNotIn('server-details-button', get_page())
+            self.assertIn('server-details-button', get_page(('user1', 'test1')))
+            client2 = server.SOCKET_IO.test_client(server.APP)
+            self.assertFalse(client2.emit('get_server_details', {}, callback=True))
+            client2.disconnect()
+
     def test_default_frequencies_first_nodes(self):
         rhdata = server.RaceContext.rhdata
         self.assertEqual(rhdata.default_frequencies(6)['f'], [5658, 5695, 5760, 5800, 5880, 5917])

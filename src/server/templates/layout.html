@@ -142,6 +142,7 @@
 		<h2>{{ __("About RotorHazard") }}</h2>
 		<div class="popup-content">
 			{{ serverInfo['about_html'] | safe }}
+			{% if adminAuthFlag %}<p><button type="button" id="server-details-button">{{ __("More Info") }}</button></p>{% endif %}
 		</div>
 	</div>
 
