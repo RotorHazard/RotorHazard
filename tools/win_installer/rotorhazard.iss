@@ -45,11 +45,15 @@ Type: filesandordirs; Name: "{app}\src"; Check: IsOwnFolder('src')
 Type: filesandordirs; Name: "{app}\doc"; Check: IsOwnFolder('doc')
 Type: filesandordirs; Name: "{app}\firmware"; Check: IsOwnFolder('firmware')
 Type: filesandordirs; Name: "{app}\tools"; Check: IsOwnFolder('tools')
-Type: filesandordirs; Name: "{app}\runtime"; Check: IsOwnFolder('runtime')
+Type: filesandordirs; Name: "{app}\runtime"; Check: IsOwnFolder('runtime') and not IsPythonKept
+Type: filesandordirs; Name: "{app}\runtime\packages"; Check: IsPythonKept
+Type: filesandordirs; Name: "{app}\runtime\icons"; Check: IsPythonKept
+Type: filesandordirs; Name: "{app}\runtime\__pycache__"; Check: IsPythonKept
 
 [Files]
 Source: "logo.png"; Flags: dontcopy
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\runtime\python"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\runtime\python\*"; DestDir: "{app}\runtime\python"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsPythonKept
 
 [Icons]
 Name: "{group}\Run RotorHazard Server (application)"; Filename: "{app}\start_server.bat"; WorkingDir: "{app}"; IconFilename: "{app}\src\server\static\image\favicon.ico"
@@ -68,12 +72,12 @@ Name: "{userdesktop}\Open RotorHazard in Browser"; Filename: "http://localhost:{
 Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\runtime\server_task.py"" start"; WorkingDir: "{app}"; Description: "Start the RotorHazard server now"; Flags: postinstall nowait skipifsilent; Check: CanStartTask
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\src"; Check: IsOwnFolder('src')
 Type: filesandordirs; Name: "{app}\runtime"; Check: IsOwnFolder('runtime')
 Type: files; Name: "{app}\src\server\datapath.ini"
 Type: files; Name: "{app}\kept_folders.txt"
 Type: files; Name: "{app}\setup_env.log"
+Type: files; Name: "{app}\existing_python.txt"
 Type: files; Name: "{app}\plugin_packages.txt"
 Type: files; Name: "{app}\firewall_rule.txt"
 Type: files; Name: "{app}\logon_right.txt"
@@ -88,12 +92,15 @@ Type: dirifempty; Name: "{app}"
 const
   TaskNone = 3;  { exit codes of the "status" command of 'server_task.py' }
   TaskOutdated = 2;
+  EnvReplacePython = 3;  { exit codes of 'setup_env.py' }
+  EnvServerRunning = 4;
 
 var
   FoldersPage: TInputDirWizardPage;
   DataNoteLabel: TNewStaticText;
   UpgradeFlag, EnvFailedFlag: Boolean;
-  KeepVenvFlag: Boolean;
+  KeepVenvFlag, ManualSetupFlag: Boolean;
+  KeepPythonFlag: Boolean;  { whether the bundled Python of an earlier install is kept }
   KeptFolders: String;  { names of folders that also have other files in them, each as '|name|' }
   TaskStoppedFlag, TaskSelectedFlag, TasksShownFlag: Boolean;
   PrevDataDir: String;
@@ -393,6 +400,52 @@ begin
   Result := Pos('|' + Name + '|', KeptFolders) = 0;
 end;
 
+{ Whether the bundled Python of an earlier install works and is new enough }
+function IsInstalledPythonUsable: Boolean;
+var
+  MinVersion: String;
+  ResultCode: Integer;
+begin
+  MinVersion := '{#MinPython}';
+  StringChangeEx(MinVersion, '.', ', ', True);
+  Result := Exec(ExpandConstant('{app}\runtime\python\python.exe'),
+    '-I -c "import sys, ctypes, sqlite3, ssl, venv; sys.exit(0 if sys.version_info >= (' + MinVersion + ') else 1)"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+function IsPythonKept: Boolean;
+begin
+  Result := KeepPythonFlag;
+end;
+
+{ Path or version of the Python kept from an earlier setup, or blank if none }
+function GetExistingPython(Index: Integer): String;
+var
+  Lines: TArrayOfString;
+begin
+  Result := '';
+  if LoadStringsFromFile(ExpandConstant('{app}\existing_python.txt'), Lines) then
+    if GetArrayLength(Lines) > Index then
+      Result := Lines[Index];
+end;
+
+{ Text saying whether the server uses an existing Python or the one just installed }
+function PythonText: String;
+var
+  Major, Minor, Revision, Build: Word;
+  Version: String;
+begin
+  Version := '';
+  if GetVersionComponents(ExpandConstant('{app}\runtime\python\python.exe'), Major, Minor, Revision, Build) then
+    Version := Format(' %d.%d.%d', [Major, Minor, Revision div 1000]);  { such as 17150 for '.17' }
+  if GetExistingPython(0) <> '' then
+    Result := 'It uses the existing Python ' + GetExistingPython(2) + ':' + #13#10 + GetExistingPython(0)
+  else if KeepPythonFlag then
+    Result := 'It uses the existing Python' + Version + ' from the earlier install.'
+  else
+    Result := 'It uses the newly installed Python' + Version + '.';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   ErrorText: String;
@@ -423,7 +476,9 @@ begin
   else
   begin
     KeepVenvFlag := not IsInstalledDir(ExpandConstant('{app}'));
+    ManualSetupFlag := KeepVenvFlag and FileExists(ExpandConstant('{app}\src\server\server.py'));
     FindKeptFolders;
+    KeepPythonFlag := (not KeepVenvFlag) and IsOwnFolder('runtime') and IsInstalledPythonUsable;
   end;
 end;
 
@@ -436,22 +491,49 @@ begin
     Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
+{ Runs 'setup_env.py'; returns its exit code, or -1 if it could not be run }
+function RunSetupEnv(const PythonDir, Params: String): Integer;
+begin
+  if not Exec(AddBackslash(PythonDir) + 'python.exe', '"' + ExpandConstant('{app}\runtime\setup_env.py') + '" --program-dir "' +
+      ExpandConstant('{app}') + '" --data-dir "' + FoldersPage.Values[1] + '"' + Params, ExpandConstant('{app}'), SW_HIDE,
+      ewWaitUntilTerminated, Result) then
+    Result := -1;
+end;
+
 { Creates or updates the Python environment }
 procedure SetupEnvironment;
 var
   ResultCode: Integer;
-  Params: String;
+  PythonDir, Params: String;
 begin
+  PythonDir := ExpandConstant('{app}\runtime\python');
   WizardForm.StatusLabel.Caption := 'Installing Python libraries...';
   WizardForm.FilenameLabel.Caption := '';
   WizardForm.ProgressGauge.Style := npbstMarquee;
   try
-    Params := '"' + ExpandConstant('{app}\runtime\setup_env.py') + '" --program-dir "' + ExpandConstant('{app}') +
-      '" --data-dir "' + FoldersPage.Values[1] + '"';
+    Params := ' --min-python {#MinPython}';
     if KeepVenvFlag then
       Params := Params + ' --keep-venv';
-    if (not Exec(ExpandConstant('{app}\runtime\python\python.exe'), Params, ExpandConstant('{app}'), SW_HIDE,
-        ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+    if ManualSetupFlag then
+      Params := Params + ' --manual-setup';
+    ResultCode := RunSetupEnv(PythonDir, Params);
+    while ResultCode = EnvServerRunning do
+    begin
+      if SuppressibleMsgBox('The RotorHazard server is running, so its Python libraries cannot be updated. Please stop the server, then click Retry.',
+          mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+        Break;
+      ResultCode := RunSetupEnv(PythonDir, Params);
+    end;
+    if ResultCode = EnvReplacePython then
+    begin
+      ExtractTemporaryFiles('{app}\runtime\python\*');
+      if RunSetupEnv(ExpandConstant('{tmp}\{{app}\runtime\python'), ' --replace-python') = 0 then
+      begin
+        KeepPythonFlag := False;
+        ResultCode := RunSetupEnv(PythonDir, Params);
+      end;
+    end;
+    if ResultCode <> 0 then
     begin
       EnvFailedFlag := True;
       SuppressibleMsgBox('The Python libraries could not be set up, so the server will not run.' + #13#10#13#10 +
@@ -485,7 +567,8 @@ begin
   end
   else if TasksShownFlag and (Status <> TaskNone) then
     Actions := Actions + ' unregister';
-  if WizardIsTaskSelected('firewall') and (not FileExists(ExpandConstant('{app}\firewall_rule.txt'))) then
+  if (WizardIsTaskSelected('firewall') and (not FileExists(ExpandConstant('{app}\firewall_rule.txt')))) or
+      (RunTaskCommand('check-rule') = 1) then
     Actions := Actions + ' firewall-add';
   if Actions <> '' then
   begin
@@ -530,6 +613,8 @@ begin
       RunText := 'The server will run whenever this PC is powered on.'
     else
       RunText := 'To run the server, use the "Run RotorHazard Server (application)" shortcut in the Start menu.';
+    if not EnvFailedFlag then
+      RunText := RunText + #13#10#13#10 + PythonText;
     WizardForm.FinishedLabel.Caption := 'RotorHazard Server is installed.' + #13#10#13#10 + RunText;
     WizardForm.AdjustLabelHeight(WizardForm.FinishedHeadingLabel);
     WizardForm.FinishedLabel.Top := WizardForm.FinishedHeadingLabel.Top + WizardForm.FinishedHeadingLabel.Height + ScaleY(12);
@@ -580,7 +665,12 @@ begin
     if (not CheckTaskStopped) or (not CheckServerStopped(ExpandConstant('{app}'))) then
       Abort;
   end
-  else if (CurUninstallStep = usUninstall) and (IsAdmin or (not IsUninstallUnattended)) then
+  else if CurUninstallStep = usUninstall then
+  begin
+    if GetExistingPython(0) = '' then  { otherwise '.venv' is not from the installer }
+      DelTree(ExpandConstant('{app}\.venv'), True, True, True);
+  end;
+  if (CurUninstallStep = usUninstall) and (IsAdmin or (not IsUninstallUnattended)) then
   begin
     Actions := '';
     if GetTaskStatus <> TaskNone then

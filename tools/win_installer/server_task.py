@@ -11,6 +11,8 @@ Usage: python server_task.py COMMAND [--quiet]
   status       exit code 0 if running, 1 if registered but not running, 2 if registration is outdated, 3 if none
   show-status  show whether the server is running, with details such as its process ID
   check-app    exit code 1, with a message, if the task is running (used before running as an application)
+  check-rule   exit code 1 if the firewall rule was added for a Python that is no longer used by the server
+  run-app      run the server as an application, with any arguments given (used if it has a Python from an earlier setup)
   admin        do the given actions with administrator approval (used by the installer)
   run          run the server and watch over it (used by the scheduled task)
 '''
@@ -22,6 +24,7 @@ import json
 import msvcrt
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -48,6 +51,7 @@ SERVER_DIR = os.path.join(PROGRAM_DIR, 'src', 'server')
 PYTHON_EXE = os.path.join(RUNTIME_DIR, 'python', 'python.exe')
 PYTHONW_EXE = os.path.join(RUNTIME_DIR, 'python', 'pythonw.exe')
 VENV_PYTHON_EXE = os.path.join(PROGRAM_DIR, '.venv', 'Scripts', 'python.exe')
+EXISTING_PYTHON_PATH = os.path.join(PROGRAM_DIR, 'existing_python.txt')  # made by 'setup_env.py' if used
 BUILD_INFO_PATH = os.path.join(RUNTIME_DIR, 'build_info.json')
 LOCK_PATH = os.path.join(PROGRAM_DIR, 'task.lock')           # held locked while the task runs
 STOP_PATH = os.path.join(PROGRAM_DIR, 'task.stop')           # created to ask the task to stop
@@ -109,6 +113,24 @@ class Reporter:
         else:
             flags = (0x10 if error else 0x40) | 0x10000  # error or information icon; to foreground
             ctypes.windll.user32.MessageBoxW(None, text, TITLE, flags | (0x40000 if self.on_top else 0))
+
+
+def server_python():
+    '''(path, base path) of the Python used by the server; these differ for a virtual environment.'''
+    try:
+        with open(EXISTING_PYTHON_PATH, encoding='utf-8-sig') as f:
+            python_exe, base_exe = f.read().splitlines()[:2]
+        return python_exe, base_exe
+    except (OSError, ValueError):
+        return VENV_PYTHON_EXE, PYTHON_EXE
+
+
+def check_server_python():
+    python_exe = server_python()[0]
+    if not os.path.exists(python_exe):
+        raise TaskError('The Python used by the server was not found:\n{}\n\nTo fix this, run the RotorHazard setup program '
+                        'again.'.format(python_exe))
+    return python_exe
 
 
 def run_with_window(text, func):
@@ -268,7 +290,7 @@ def firewall_commands(action):
     commands = [netsh + ['delete', 'rule', 'name=' + FIREWALL_RULE]]
     if action == 'firewall-add':
         commands.append(netsh + ['add', 'rule', 'name=' + FIREWALL_RULE, 'dir=in', 'action=allow', 'protocol=TCP',
-                                 'profile=private,domain', 'program=' + PYTHON_EXE])
+                                 'profile=private,domain', 'program=' + server_python()[1]])
     return commands
 
 
@@ -364,11 +386,21 @@ def do_actions(actions, quiet=False):
         with open(LOGON_MARKER_PATH, 'w') as f:
             f.write('{} granted to {}\n'.format(BATCH_LOGON_RIGHT, user_sid))
     if 'firewall-add' in actions:
-        with open(FIREWALL_MARKER_PATH, 'w') as f:
-            f.write(FIREWALL_RULE + '\n')
+        with open(FIREWALL_MARKER_PATH, 'w', encoding='utf-8') as f:
+            f.write('{}\n{}\n'.format(FIREWALL_RULE, server_python()[1]))
     for action, path in (('unregister', LOGON_MARKER_PATH), ('firewall-delete', FIREWALL_MARKER_PATH)):
         if action in actions and os.path.exists(path):
             os.remove(path)
+
+
+def is_firewall_rule_outdated():
+    try:
+        with open(FIREWALL_MARKER_PATH, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    rule_exe = lines[1] if len(lines) > 1 else PYTHON_EXE
+    return os.path.normcase(rule_exe) != os.path.normcase(server_python()[1])
 
 
 def task_revision():
@@ -444,6 +476,7 @@ def start_task():
         return 'The task is already running.'
     if task_revision() is None:
         raise TaskError('The task is not registered.\n\nUse "Register RotorHazard Server Task" first.')
+    check_server_python()
     port = read_port()
     if is_port_used(port):
         raise TaskError('Port {} is already in use, so the task was not started.\n\n'
@@ -607,8 +640,11 @@ def is_same_file(path1, path2):
 
 def is_server_process_running():
     '''Whether the server's Python launcher is running; Windows does not allow writing to a program in use.'''
+    python_exe, base_exe = server_python()
+    if is_same_file(python_exe, base_exe):  # not a virtual environment, so may be running something else
+        return False
     try:
-        with open(VENV_PYTHON_EXE, 'r+b'):
+        with open(python_exe, 'r+b'):
             return False
     except FileNotFoundError:
         return False
@@ -630,13 +666,16 @@ def find_server(task_running):
     owners = port_owners()
     config_port = read_port()
     task_processes = read_task_processes() if task_running else {}
+    base_exe = server_python()[1]
     for port in sorted(owners, key=lambda num: (num != config_port, num)):
         pid = owners[port]
         if pid in task_processes:
             return port, pid, task_processes[pid]
         path, start_time = process_info(pid)
         # details are not available for processes run by the task or by an administrator
-        if is_same_file(path, PYTHON_EXE) or (path is None and port == config_port and is_server_process_running()):
+        # a Python from an earlier setup may also be running other programs
+        if (is_same_file(path, base_exe) and (port == config_port or base_exe == PYTHON_EXE)) or \
+                (path is None and port == config_port and is_server_process_running()):
             return port, pid, start_time
     return None
 
@@ -696,6 +735,8 @@ def server_status():
         data_dir = 'unknown'
     revision = task_revision()
     details.insert(0, ('Version', version))
+    if os.path.exists(EXISTING_PYTHON_PATH):
+        details.append(('Python', server_python()[0]))
     details += [('Background task', 'Not registered' if revision is None else
                  'Registered for a different installation' if revision == 0 else
                  'Registered; runs when this PC is powered on'),
@@ -831,7 +872,7 @@ class TaskRunner:
         env['PYTHONIOENCODING'] = 'utf-8'
         env['RH_SHOW_SHUTDOWN_BUTTONS'] = '1'  # server enables the buttons if the user has not set the option
         with open(CONSOLE_PATH, 'wb') as console_file:
-            subprocess.Popen([VENV_PYTHON_EXE, 'server.py'], cwd=SERVER_DIR, env=env, stdin=subprocess.DEVNULL,
+            subprocess.Popen([check_server_python(), 'server.py'], cwd=SERVER_DIR, env=env, stdin=subprocess.DEVNULL,
                              stdout=console_file, stderr=subprocess.STDOUT)
         self.log('Server started')
 
@@ -900,10 +941,23 @@ class TaskRunner:
         return 0
 
 
+def run_app(server_args):
+    '''Runs the server in this console window; returns its exit code.'''
+    try:
+        python_exe = check_server_python()
+    except TaskError as ex:
+        print(ex, flush=True)
+        return 1
+    signal.signal(signal.SIGINT, lambda *_args: None)  # Ctrl-C is for the server, which shares the console
+    return subprocess.run([python_exe, 'server.py', *server_args], cwd=SERVER_DIR, check=False).returncode
+
+
 def main():
+    if sys.argv[1:2] == ['run-app']:
+        return run_app(sys.argv[2:])
     parser = argparse.ArgumentParser(description='Run the installed RotorHazard server in the background.')
     parser.add_argument('command', choices=('register', 'unregister', 'start', 'stop', 'status', 'show-status',
-                                            'check-app', 'admin', 'run'))
+                                            'check-app', 'check-rule', 'admin', 'run'))
     parser.add_argument('actions', nargs='*', help='for "admin": ' + ', '.join(ADMIN_ACTIONS))
     parser.add_argument('--quiet', action='store_true', help='show results as text instead of in a message box')
     parser.add_argument('--user-sid', help=argparse.SUPPRESS)
@@ -939,6 +993,8 @@ def main():
                       'To run it as an application instead, use "Stop RotorHazard Server Task" first.', flush=True)
                 return 1
             return 0
+        if args.command == 'check-rule':
+            return 1 if is_firewall_rule_outdated() else 0
         if args.elevated and not ctypes.windll.shell32.IsUserAnAdmin():
             raise TaskError('Administrator rights are needed')
         if args.command == 'admin':

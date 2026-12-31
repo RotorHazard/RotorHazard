@@ -158,6 +158,15 @@ def read_release_version(repo):
     return match.group(1)
 
 
+def min_python_version(repo):
+    '''Oldest Python version the server can use, such as '3.10'.'''
+    nums = [re.search(r'^MIN_PYTHON_{}_VERSION\s*=\s*(\d+)'.format(name), repo.read_text(SERVER_FILE), re.MULTILINE)
+            for name in ('MAJOR', 'MINOR')]
+    if not all(nums):
+        raise BuildError('Minimum Python version not found in ' + SERVER_FILE)
+    return '.'.join(match.group(1) for match in nums)
+
+
 def file_version(release_version):
     '''Four-part numeric version for the setup program's file properties, such as '4.6.0.0'.'''
     match = re.match(r'(\d+)\.(\d+)(?:\.(\d+))?', release_version)
@@ -341,12 +350,13 @@ def output_base_name(repo, version):
     return 'RotorHazard-Setup-' + re.sub(r'[^\w.+-]', '-', name)
 
 
-def compile_installer(iscc_exe, stage_dir, version, base_name, build_dir):
+def compile_installer(iscc_exe, stage_dir, version, min_python, base_name, build_dir):
     '''Compiles the setup program and writes its checksum file; returns the path of the setup program.'''
     output_dir = os.path.join(build_dir, 'output')
     env = dict(os.environ, TEMP=os.path.join(build_dir, 'tmp'), TMP=os.path.join(build_dir, 'tmp'))
-    run_cmd([iscc_exe, '/Qp', '/DAppVer=' + version, '/DFileVer=' + file_version(version), '/DStageDir=' + stage_dir,
-             '/O' + output_dir, '/F' + base_name, os.path.join(SCRIPT_DIR, ISS_FILE_NAME)], env=env)
+    run_cmd([iscc_exe, '/Qp', '/DAppVer=' + version, '/DFileVer=' + file_version(version),
+             '/DMinPython=' + min_python, '/DStageDir=' + stage_dir, '/O' + output_dir, '/F' + base_name,
+             os.path.join(SCRIPT_DIR, ISS_FILE_NAME)], env=env)
     setup_path = os.path.join(output_dir, base_name + '.exe')
     with open(setup_path + '.sha256', 'w', newline='\n') as f:
         f.write('{}  {}\n'.format(file_hash(setup_path, 'sha256'), os.path.basename(setup_path)))
@@ -459,6 +469,7 @@ def main(argv=None):
         repo = Repo(args.repo, args.ref)
         version = read_release_version(repo)
         file_version(version)
+        min_python = min_python_version(repo)
         reqs = read_requirements(repo)
         info('RotorHazard {} from {} ({})'.format(version, args.ref, repo.commit[:8]))
         changed = repo.changed_files()
@@ -476,7 +487,7 @@ def main(argv=None):
             info('Done; files are in ' + stage_dir)
             return 0
         info('Making installer...')
-        setup_path = compile_installer(iscc_exe, stage_dir, version, output_base_name(repo, version), build_dir)
+        setup_path = compile_installer(iscc_exe, stage_dir, version, min_python, output_base_name(repo, version), build_dir)
         info('Done: {} ({:.1f} MB)'.format(setup_path, os.path.getsize(setup_path) / 1e6))
         return 0
     except BuildError as ex:
