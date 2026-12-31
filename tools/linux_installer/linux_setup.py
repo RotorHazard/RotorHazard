@@ -21,7 +21,12 @@ import sys
 import time
 
 PROGRAM_ITEMS = ('src', 'doc', 'firmware', 'tools', 'runtime', 'LICENSE', 'README.md', 'start-server.sh', 'server-manager.sh')
-CREATED_ITEMS = ('.venv', '.previous', 'setup_env.log', 'plugin_packages.txt', 'system_items.json', '.admin_result')
+CREATED_ITEMS = ('.venv', '.previous', 'setup_env.log', 'plugin_packages.txt', 'existing_python.txt',
+                 'system_items.json', '.admin_result')
+PYTHON_DIR = os.path.join('runtime', 'python')
+VENV_DIRS = (os.path.join('src', 'server', 'venv'), os.path.join('src', 'server', '.venv'))  # may be in an install done by hand
+EXISTING_PYTHON_FILE = 'existing_python.txt'  # Python of an earlier setup; written by 'setup_env.py'
+EXIT_REPLACE_PYTHON = 3                  # exit code of 'setup_env.py'
 PREVIOUS_DIR = '.previous'               # holds the old files during an update
 SYSTEM_ITEMS_FILE = 'system_items.json'  # what was changed on the system
 ADMIN_RESULT_FILE = '.admin_result'
@@ -160,6 +165,16 @@ class Program:
     def build_info(self):
         return read_json(self.path('runtime', 'build_info.json'))
 
+    def is_python_usable(self, min_version):
+        '''Whether the included Python of an earlier install works and has at least the given version, such as '3.10'.'''
+        return run_quiet(self.python, '-I', '-c', 'import sys, ctypes, sqlite3, ssl, venv; '
+                         'sys.exit(sys.version_info < ({}))'.format(min_version.replace('.', ', ')))[0]
+
+    def existing_python(self):
+        '''(path, version) of the Python kept from an earlier setup, or None if the server uses the included one.'''
+        lines = read_text(self.path(EXISTING_PYTHON_FILE)).splitlines()
+        return (lines[0], lines[2]) if len(lines) > 2 else None
+
     def is_installed(self):
         return os.path.exists(self.path('runtime', 'build_info.json')) and os.path.exists(self.path('server-manager.sh'))
 
@@ -231,6 +246,27 @@ def other_service_file():
         if os.path.exists(path) and SERVICE_MARKER not in read_text(path):
             return path
     return None
+
+
+def service_python(server_dir=None):
+    '''Python run by a RotorHazard service that was not made by this installer, or None.
+
+    If a server directory is given then the service needs to be for that one.
+    '''
+    text = read_text(other_service_file() or '')
+    start = re.search(r'^ExecStart\s*=\s*[-@:+!]*(.+)', text, re.MULTILINE)
+    work_dir = re.search(r'^WorkingDirectory\s*=\s*-?(.+)', text, re.MULTILINE)
+    try:
+        args = shlex.split(start.group(1)) if start else []
+    except ValueError:
+        return None
+    scripts = [arg for arg in args if os.path.basename(arg) == 'server.py']
+    if not scripts or not re.match(r'python[\d.]*$', os.path.basename(args[0])) or not os.path.isabs(args[0]):
+        return None
+    script_dir = os.path.dirname(os.path.join(work_dir.group(1).strip() if work_dir else '', scripts[0]))
+    if server_dir and os.path.realpath(script_dir) != os.path.realpath(server_dir):
+        return None
+    return args[0]
 
 
 def serial_group():
@@ -611,8 +647,12 @@ def choose_dirs(args):
     return program, data_dir
 
 
-def remove_item(path):
-    if os.path.isdir(path) and not os.path.islink(path):
+def remove_item(path, keep_path=None):
+    '''Deletes a file or directory, except for any 'keep_path' in it.'''
+    if keep_path and (path == keep_path or keep_path.startswith(path + os.sep)):
+        for name in os.listdir(path) if path != keep_path else ():
+            remove_item(os.path.join(path, name), keep_path)
+    elif os.path.isdir(path) and not os.path.islink(path):
         shutil.rmtree(path)
     elif os.path.lexists(path):
         os.remove(path)
@@ -661,15 +701,32 @@ def save_old_data(program, data_dir):
         raise SetupError('Unable to copy the data in the program folder, so nothing was overwritten: {}'.format(ex)) from ex
 
 
+def move_kept_items(from_dir, to_dir, names):
+    '''Moves items that stay in use from the old to the new files, or back.'''
+    for name in names:
+        from_path, to_path = os.path.join(from_dir, name), os.path.join(to_dir, name)
+        if os.path.isdir(from_path) and os.path.isdir(os.path.dirname(to_path)) and not os.path.lexists(to_path):
+            os.rename(from_path, to_path)
+
+
 def restore_previous(program):
+    move_kept_items(program.dir, program.path(PREVIOUS_DIR), (PYTHON_DIR, *VENV_DIRS))
     for name in os.listdir(program.path(PREVIOUS_DIR)):
         remove_item(program.path(name))
         os.rename(program.path(PREVIOUS_DIR, name), program.path(name))
     os.rmdir(program.path(PREVIOUS_DIR))
 
 
-def copy_files(source_dir, program):
-    '''Copies the program files, putting the earlier version back if this fails.'''
+def copy_files(source_dir, program, keep_python):
+    '''Copies the program files, putting the earlier version back if this fails.
+
+    The earlier Python is kept if 'keep_python' is set, and so are virtual environments in the server directory.
+    '''
+    source_python_dir = os.path.join(source_dir, PYTHON_DIR)
+
+    def ignored_names(path, names):
+        return [name for name in names if keep_python and os.path.join(path, name) == source_python_dir]
+
     os.makedirs(program.dir, exist_ok=True)
     if os.path.exists(program.path(PREVIOUS_DIR)):  # left by an update that was cut short
         restore_previous(program)
@@ -681,10 +738,12 @@ def copy_files(source_dir, program):
         for name in PROGRAM_ITEMS:
             source_path = os.path.join(source_dir, name)
             if os.path.isdir(source_path):
-                shutil.copytree(source_path, program.path(name), symlinks=True)
+                shutil.copytree(source_path, program.path(name), symlinks=True, ignore=ignored_names)
             elif os.path.exists(source_path):
                 shutil.copy2(source_path, program.path(name))
+        move_kept_items(program.path(PREVIOUS_DIR), program.dir, (*([PYTHON_DIR] if keep_python else []), *VENV_DIRS))
     except BaseException as ex:
+        move_kept_items(program.dir, program.path(PREVIOUS_DIR), (PYTHON_DIR, *VENV_DIRS))
         for name in PROGRAM_ITEMS:
             remove_item(program.path(name))
         restore_previous(program)
@@ -692,6 +751,28 @@ def copy_files(source_dir, program):
             raise SetupError('Unable to copy the program files: {}'.format(ex)) from ex
         raise
     remove_item(program.path(PREVIOUS_DIR))
+
+
+def set_up_libraries(source_dir, program, data_dir, options):
+    '''Runs 'setup_env.py'; returns (whether it succeeded, whether the included Python was replaced).'''
+    replaced = False
+    args = ('-I', '-B', program.path('runtime', 'setup_env.py'), '--program-dir', program.dir, '--data-dir', data_dir)
+    code = run_long(program.python, *args, *options)
+    if code == EXIT_REPLACE_PYTHON:
+        print('The Python from the earlier install cannot be used; replacing it...')
+        if run_long(os.path.join(source_dir, PYTHON_DIR, 'bin', 'python3'), *args, '--replace-python') == 0:
+            replaced = True
+            code = run_long(program.python, *args, *options)
+    return code == 0, replaced
+
+
+def python_text(program, keep_python):
+    '''Text saying whether the server uses an existing Python or the one just installed.'''
+    if program.existing_python():
+        return 'It uses the existing Python {0[1]}: {0[0]}'.format(program.existing_python())
+    version = run_quiet(program.python, '-I', '-c', 'import platform; print(platform.python_version())')[1]
+    return ('It uses the existing Python {} from the earlier install.' if keep_python else
+            'It uses the newly installed Python {}.').format(version)
 
 
 def install_command(args):
@@ -703,7 +784,8 @@ def install_command(args):
             raise SetupError('Unable to write to the folder: {}\nNothing was changed.'.format(user_dir))
     program, data_dir = choose_dirs(args)
     is_manual = program.is_manual_install()
-    is_existing = is_manual or program.is_installed()
+    is_update = program.is_installed()
+    is_existing = is_manual or is_update
     chosen = choose_options(args, current_options(program))
     if not args.yes:
         print('\nProgram folder:  {}\nData folder:     {}'.format(program.dir, data_dir))
@@ -714,19 +796,25 @@ def install_command(args):
             print('Nothing was changed.')
             return 1
     was_active = stop_server(program)
+    min_python = read_json(os.path.join(source_dir, 'runtime', 'build_info.json'))['min_python']
+    options = ['--min-python', min_python]
+    if not is_update:
+        options.append('--keep-venv')
+        python_path = service_python(program.path('src', 'server') if is_manual else None)
+        options += (['--manual-setup'] if is_manual else []) + (['--service-python', python_path] if python_path else [])
     try:
         if is_manual:
             save_old_data(program, data_dir)
         print('Copying files...')
-        copy_files(source_dir, program)
+        keep_python = is_update and program.is_python_usable(min_python)
+        copy_files(source_dir, program, keep_python)
     except SetupError:
         if was_active:
             print('Starting the earlier version again...')
             run_admin(program, ['service-start'])
         raise
     print('Setting up Python libraries...')
-    ok, _output = run_quiet_long(program.python, '-I', '-B', program.path('runtime', 'setup_env.py'), '--program-dir', program.dir,
-                                 '--data-dir', data_dir, *(['--keep-venv'] if is_manual else []))
+    ok, replaced = set_up_libraries(source_dir, program, data_dir, options)
     if not ok:
         raise SetupError('The Python libraries could not be set up, so the server will not run. Details are in ' +
                          program.path('setup_env.log'))
@@ -736,6 +824,7 @@ def install_command(args):
     options_ok = apply_options(program, chosen, chosen['service'] or was_active)
     is_running = is_service_added() and is_service_active()
     print('\nRotorHazard Server {} is installed{}.'.format(program.version(), ' and running now as a service' if is_running else ''))
+    print(python_text(program, keep_python and not replaced))
     if is_service_added():
         print('Service file: ' + SERVICE_FILE)
     if current_options(program)['service']:
@@ -746,10 +835,10 @@ def install_command(args):
     return 0 if options_ok else 2
 
 
-def run_quiet_long(*cmd):
-    '''Runs a command that may take minutes; returns (whether it succeeded, output).'''
-    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-    return result.returncode == 0, result.stdout.decode('utf-8', 'replace')
+def run_long(*cmd):
+    '''Runs a command that may take minutes, without showing its output; returns its exit code.'''
+    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    return result.returncode
 
 
 def network_address():
@@ -778,6 +867,8 @@ def show_status(program, state):
         local_url = 'http://localhost:{}'.format(port)
         print('  Address:  ' + ('http://{}:{}  (local: {})'.format(address, port, local_url) if address else local_url))
     print('  Program:  {}\n  Data:     {}'.format(program.dir, program.data_dir()))
+    if program.existing_python():
+        print('  Python:   {0[0]} ({0[1]})'.format(program.existing_python()))
 
 
 def status_command(program, _args):
@@ -844,12 +935,14 @@ def uninstall_command(program, args):
         if not run_admin(program, actions):
             raise SetupError('The changes made to the system could not be removed, so RotorHazard was not uninstalled.')
     data_dir = program.data_dir()
+    existing = program.existing_python()
+    keep_path = os.path.dirname(os.path.dirname(existing[0])) if existing else None  # not made by the installer
     remove_menu_entry()
     if read_json(location_file()).get('program_dir') == program.dir:
         os.remove(location_file())
     os.chdir('/')
     for name in CREATED_ITEMS + PROGRAM_ITEMS:
-        remove_item(program.path(name))
+        remove_item(program.path(name), keep_path)
     if os.listdir(program.dir):
         print('Other files were left in ' + program.dir)
     else:

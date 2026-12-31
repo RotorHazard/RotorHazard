@@ -128,7 +128,7 @@ def get_packages(reqs, build_dir):
     return packages_dir
 
 
-def write_payload(repo, version, reqs, build_dir, payload_path):
+def write_payload(repo, version, min_python, reqs, build_dir, payload_path):
     info('Getting Python...')
     python_archive = common.fetch('Python ' + PYTHON_VERSION, PYTHON_URL, 'sha256', PYTHON_SHA256,
                                   os.path.join(build_dir, 'downloads'))
@@ -150,6 +150,7 @@ def write_payload(repo, version, reqs, build_dir, payload_path):
             'version': version,
             'commit': repo.commit,
             'python': PYTHON_VERSION,
+            'min_python': min_python,
             'packages': wheels,
             'built': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC'),
         }, indent=2).encode())
@@ -194,13 +195,14 @@ def main():
     try:
         repo = LinuxRepo(args.repo, args.git_ref or 'HEAD')
         version = common.read_release_version(repo)
+        min_python = common.min_python_version(repo)
         reqs = common.read_requirements(repo)
         info('RotorHazard {} from {} ({})'.format(version, repo.ref, repo.commit[:8]))
         if platform.system() != 'Linux' or platform.python_version_tuple()[:2] != tuple(PYTHON_VERSION.split('.')[:2]):
             info('Note: only for testing, as this is not Linux with Python ' + PYTHON_VERSION.rsplit('.', 1)[0])
         common.prepare_build_dir(build_dir)
         payload_path = os.path.join(build_dir, 'tmp', 'payload.tar.gz')
-        write_payload(repo, version, reqs, build_dir, payload_path)
+        write_payload(repo, version, min_python, reqs, build_dir, payload_path)
         setup_path = os.path.join(build_dir, 'output', '{}-linux-{}.run'.format(common.output_base_name(repo, version), ARCH))
         write_installer(payload_path, version, setup_path)
         os.remove(payload_path)

@@ -6,4 +6,15 @@ if [ "$1" = --service ]; then
 else
     sh "$program_dir/server-manager.sh" check-app || exit 1
 fi
-cd "$program_dir/src/server" && exec "$program_dir/.venv/bin/python" server.py "$@"
+python="$program_dir/.venv/bin/python"
+if [ -f "$program_dir/existing_python.txt" ]; then  # Python of an earlier setup, kept by the installer
+    IFS= read -r python <"$program_dir/existing_python.txt"
+fi
+if [ ! -x "$python" ]; then
+    echo "ERROR: The Python used by the server was not found: $python" >&2
+    echo "Please run the RotorHazard installer again." >&2
+    exit 1
+fi
+cd "$program_dir/src/server" || exit 1
+export PWD  # used to find the running server
+exec "$python" server.py "$@"

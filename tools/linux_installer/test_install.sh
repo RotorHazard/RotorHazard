@@ -91,9 +91,13 @@ fi
 
 echo "=== Update"
 [ -f "$data_dir/config.json" ] || fail "Data folder was not used"
-touch "$data_dir/keep.txt" "$program_dir/src/old_file.txt"
-sh "$setup_file" --yes || fail "Update"
+touch "$data_dir/keep.txt" "$program_dir/src/old_file.txt" "$program_dir/runtime/python/kept.txt" "$program_dir/.venv/kept.txt"
+sh "$setup_file" --yes >"$HOME/update_out.txt" || { cat "$HOME/update_out.txt"; fail "Update"; }
+cat "$HOME/update_out.txt"
+grep "existing Python .* from the earlier install" "$HOME/update_out.txt" || fail "Python message"
 [ ! -e "$program_dir/src/old_file.txt" ] || fail "Old files were left"
+[ -e "$program_dir/runtime/python/kept.txt" ] && [ -e "$program_dir/.venv/kept.txt" ] || fail "Python was not kept"
+[ ! -e "$program_dir/existing_python.txt" ] || fail "Python is not from the installer"
 if [ "$mode" = service ]; then
     wait_for_server
     echo "=== Turn options off and on"
@@ -104,6 +108,7 @@ if [ "$mode" = service ]; then
     systemctl is-enabled rotorhazard.service || fail "Service is not enabled"
 else
     run_app
+    cp -R "$program_dir/runtime/python" "$HOME/other python" || fail "Copying Python"
 fi
 
 echo "=== Uninstall"
@@ -130,5 +135,29 @@ if [ "$mode" = app ]; then
     [ ! -e "$server_dir/database.db" ] || fail "Earlier install was not overwritten"
     sh "$HOME/RotorHazard/server-manager.sh" uninstall --yes || fail "Uninstall from the default folder"
     [ ! -e "$HOME/RotorHazard" ] || fail "Default program folder was left"
+
+    for venv in .venv src/server/venv; do
+        echo "=== Keep the Python of an install done by hand ($venv)"
+        program_dir="$HOME/RH test/by hand/$venv dir"
+        data_dir="$HOME/RH test/by hand/$venv data"
+        server_dir="$program_dir/src/server"
+        python="$program_dir/$venv/bin/python"
+        mkdir -p "$server_dir/logs"
+        echo 'RELEASE_VERSION = "4.0.0"' >"$server_dir/server.py"
+        echo '{"GENERAL": {"HTTP_PORT": 5000}}' >"$server_dir/config.json"
+        "$HOME/other python/bin/python3" -m venv "$program_dir/$venv" || fail "Creating virtual environment"
+        printf '%s\n' "0 [INFO] server Python venv: $program_dir/$venv" "0 [INFO] server Program path: $server_dir" >"$server_dir/logs/rh_1.log"
+        touch "$program_dir/$venv/kept.txt"
+        for num in 1 2; do
+            sh "$setup_file" --yes --dir "$program_dir" --data-dir "$data_dir" || fail "Install $num"
+            [ "$(head -n 1 "$program_dir/existing_python.txt")" = "$python" ] || fail "Python was not kept"
+            [ -e "$program_dir/$venv/kept.txt" ] || fail "Virtual environment was replaced"
+            sh "$program_dir/server-manager.sh" status | grep "Python: .*$venv" || fail "Python is not in the status"
+        done
+        run_app
+        sh "$program_dir/server-manager.sh" uninstall --yes || fail "Uninstall with Python kept"
+        "$python" -m pip check || fail "Virtual environment was not left"
+        [ ! -e "$program_dir/runtime" ] && [ ! -e "$server_dir/server.py" ] || fail "Program files were left"
+    done
 fi
 echo "ALL TESTS PASSED"
