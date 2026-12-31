@@ -1648,6 +1648,8 @@ _Read only_
 Internal (monotonic) timestamp of scheduled race staging start time. Returns `int`, or `None` if race is not scheduled. 
 
 #### race.schedule(sec_or_none, minutes=0, force_save=False)
+The offset targets the first staging tone, or race start when the format has no staging delay. For a ready race, preparation begins up to `SYNC_LEADTIME_SECS` before that target. Once staging begins, use `race.stop()` to abort. The race format still determines any fixed or random delay before race start.
+
 Schedule race with a relative future time offset. Fails if `race.status` is not `READY`. Cancels existing schedule if both values are falsy. Returns boolean success value.
 - `sec_or_none`: seconds ahead to schedule race
 - `minutes` _(optional)_: minutes ahead to schedule race
