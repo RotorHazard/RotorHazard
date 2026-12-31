@@ -5404,7 +5404,8 @@ def rh_program_initialize(reg_endpoints_flag=True):
         logger.debug('Program started at {:.0f}, time={}'.format(RaceContext.serverstate.program_start_epoch_time, \
                                                                  RHTimeFns.epochMsToFormattedStr(RaceContext.serverstate.program_start_epoch_time)))
         RHUtils.idAndLogSystemInfo()
-        logger.info('Virtual Environment: {0}'.format(os.environ.get('VIRTUAL_ENV')))
+        if os.environ.get('VIRTUAL_ENV'):
+            logger.info('Virtual Environment: {0}'.format(os.environ.get('VIRTUAL_ENV')))
         logger.info('Program path: {0}'.format(PROGRAM_DIR))
         logger.info('Data path: {0}'.format(DATA_DIR))
 

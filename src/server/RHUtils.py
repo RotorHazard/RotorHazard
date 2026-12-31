@@ -157,6 +157,10 @@ def idAndLogSystemInfo():
         if hostInfoStr:
             logger.info("Host OS: {}".format(hostInfoStr))
         logger.info("Python version: {}".format(getPythonVersionStr()))
+        if sys.prefix != sys.base_prefix:
+            logger.info("Python venv: {}".format(sys.prefix))
+        else:
+            logger.info("Python path: {}".format(sys.executable))
         S32_BPill_board_flag = RH_GPIO.check_input_tied_low(RHGPIO_S32ID_PIN)
         if S32_BPill_board_flag:
             logger.info("S32_BPill board detected")
